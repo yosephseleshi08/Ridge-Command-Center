@@ -52,9 +52,18 @@ export const ChecklistSection: React.FC<ChecklistSectionProps> = ({
     checklists: ParsedChecklistDraft[];
   } | null>(null);
 
-  // Workspace HTML5 drag-and-drop state
+  // Workspace HTML5 drag-and-drop state (tasks)
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{
+    id: string;
+    position: 'above' | 'below';
+  } | null>(null);
+
+  // Checklist list/grid HTML5 drag-and-drop state
+  const [draggedChecklistId, setDraggedChecklistId] = useState<string | null>(
+    null
+  );
+  const [checklistDropTarget, setChecklistDropTarget] = useState<{
     id: string;
     position: 'above' | 'below';
   } | null>(null);
@@ -316,6 +325,94 @@ export const ChecklistSection: React.FC<ChecklistSectionProps> = ({
     setDropTarget(null);
   };
 
+  // Checklist drag-and-drop handlers (Workspace list & Editor grid)
+  const handleChecklistDragStart = (
+    e: React.DragEvent,
+    checklistId: string
+  ) => {
+    setDraggedChecklistId(checklistId);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', checklistId);
+  };
+
+  const handleChecklistDragOver = (
+    e: React.DragEvent,
+    targetId: string,
+    axis: 'vertical' | 'horizontal'
+  ) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (!draggedChecklistId || draggedChecklistId === targetId) {
+      if (checklistDropTarget) setChecklistDropTarget(null);
+      return;
+    }
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const position =
+      axis === 'vertical'
+        ? e.clientY < rect.top + rect.height / 2
+          ? 'above'
+          : 'below'
+        : e.clientX < rect.left + rect.width / 2
+          ? 'above'
+          : 'below';
+
+    if (
+      checklistDropTarget?.id !== targetId ||
+      checklistDropTarget?.position !== position
+    ) {
+      setChecklistDropTarget({ id: targetId, position });
+    }
+  };
+
+  const handleChecklistDrop = (
+    e: React.DragEvent,
+    targetId: string,
+    axis: 'vertical' | 'horizontal'
+  ) => {
+    e.preventDefault();
+    const sourceId =
+      draggedChecklistId || e.dataTransfer.getData('text/plain');
+    if (!sourceId || sourceId === targetId) {
+      setDraggedChecklistId(null);
+      setChecklistDropTarget(null);
+      return;
+    }
+
+    const fromIndex = checklists.findIndex((c) => c.id === sourceId);
+    const targetIndex = checklists.findIndex((c) => c.id === targetId);
+    if (fromIndex === -1 || targetIndex === -1) {
+      setDraggedChecklistId(null);
+      setChecklistDropTarget(null);
+      return;
+    }
+
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const position =
+      axis === 'vertical'
+        ? e.clientY < rect.top + rect.height / 2
+          ? 'above'
+          : 'below'
+        : e.clientX < rect.left + rect.width / 2
+          ? 'above'
+          : 'below';
+
+    const updated = [...checklists];
+    const [moved] = updated.splice(fromIndex, 1);
+    const adjustedTargetIndex = updated.findIndex((c) => c.id === targetId);
+    const insertAt =
+      position === 'above' ? adjustedTargetIndex : adjustedTargetIndex + 1;
+    updated.splice(insertAt, 0, moved);
+
+    onSaveChecklists(updated, true);
+    setDraggedChecklistId(null);
+    setChecklistDropTarget(null);
+  };
+
+  const handleChecklistDragEnd = () => {
+    setDraggedChecklistId(null);
+    setChecklistDropTarget(null);
+  };
+
   return (
     <div className="space-y-6">
       {/* Top Header + Workspace / Editor Sub-Navigation Toggle */}
@@ -544,47 +641,99 @@ export const ChecklistSection: React.FC<ChecklistSectionProps> = ({
               )}
             </div>
           ) : (
-            /* Clean List of Checklists */
-            <div className="space-y-2.5">
-              {checklists.map((list) => {
-                const totalCount = list.tasks.length;
-                const doneCount = list.tasks.filter((t) => t.completed).length;
-                const pct =
-                  totalCount > 0
-                    ? Math.round((doneCount / totalCount) * 100)
-                    : 0;
+            /* Clean Draggable List of Checklists */
+            <div className="space-y-3">
+              {checklists.length > 1 && (
+                <div className="flex justify-end">
+                  <span className="text-xs text-slate-400 dark:text-slate-500">
+                    Drag checklists to reorder
+                  </span>
+                </div>
+              )}
 
-                return (
-                  <button
-                    key={list.id}
-                    type="button"
-                    onClick={() => setWorkspaceChecklistId(list.id)}
-                    className="w-full text-left rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600 p-4 sm:p-5 shadow-xs transition-colors flex items-center justify-between gap-4 group"
-                  >
-                    <div className="flex-1 min-w-0 space-y-2">
-                      <div className="flex items-center justify-between gap-3">
-                        <p className="text-base font-medium text-slate-900 dark:text-slate-100 truncate">
-                          {list.title}
-                        </p>
-                        <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-                          {totalCount === 0
-                            ? 'No tasks'
-                            : `${doneCount} / ${totalCount} done`}
-                        </span>
+              <div className="space-y-2.5">
+                {checklists.map((list) => {
+                  const totalCount = list.tasks.length;
+                  const doneCount = list.tasks.filter((t) => t.completed).length;
+                  const pct =
+                    totalCount > 0
+                      ? Math.round((doneCount / totalCount) * 100)
+                      : 0;
+                  const isDragging = draggedChecklistId === list.id;
+                  const showDropAbove =
+                    checklistDropTarget?.id === list.id &&
+                    checklistDropTarget.position === 'above';
+                  const showDropBelow =
+                    checklistDropTarget?.id === list.id &&
+                    checklistDropTarget.position === 'below';
+
+                  return (
+                    <div
+                      key={list.id}
+                      role="button"
+                      tabIndex={0}
+                      draggable
+                      onDragStart={(e) => handleChecklistDragStart(e, list.id)}
+                      onDragOver={(e) =>
+                        handleChecklistDragOver(e, list.id, 'vertical')
+                      }
+                      onDrop={(e) =>
+                        handleChecklistDrop(e, list.id, 'vertical')
+                      }
+                      onDragEnd={handleChecklistDragEnd}
+                      onClick={() => setWorkspaceChecklistId(list.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setWorkspaceChecklistId(list.id);
+                        }
+                      }}
+                      className={`w-full text-left rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600 p-4 sm:p-5 shadow-xs transition-colors flex items-center justify-between gap-3 cursor-pointer group ${
+                        isDragging ? 'opacity-45' : ''
+                      } ${
+                        showDropAbove
+                          ? 'border-t-2 border-t-slate-900 dark:border-t-slate-100'
+                          : ''
+                      } ${
+                        showDropBelow
+                          ? 'border-b-2 border-b-slate-900 dark:border-b-slate-100'
+                          : ''
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        title="Drag to reorder"
+                        onClick={(e) => e.stopPropagation()}
+                        className="text-slate-300 dark:text-slate-600 hover:text-slate-500 dark:hover:text-slate-400 cursor-grab active:cursor-grabbing shrink-0"
+                      >
+                        <GripVertical className="w-4 h-4" />
+                      </span>
+
+                      <div className="flex-1 min-w-0 space-y-2">
+                        <div className="flex items-center justify-between gap-3">
+                          <p className="text-base font-medium text-slate-900 dark:text-slate-100 truncate">
+                            {list.title}
+                          </p>
+                          <span className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                            {totalCount === 0
+                              ? 'No tasks'
+                              : `${doneCount} / ${totalCount} done`}
+                          </span>
+                        </div>
+
+                        <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full bg-emerald-500 transition-all duration-200"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
                       </div>
 
-                      <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                        <div
-                          className="h-full bg-emerald-500 transition-all duration-200"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
+                      <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-slate-700 dark:group-hover:text-slate-200 shrink-0 transition-colors" />
                     </div>
-
-                    <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-slate-700 dark:group-hover:text-slate-200 shrink-0 transition-colors" />
-                  </button>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           )}
         </>
@@ -598,8 +747,8 @@ export const ChecklistSection: React.FC<ChecklistSectionProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400 tabular-nums">
               {checklists.length}{' '}
-              {checklists.length === 1 ? 'Checklist' : 'Checklists'} · Click any
-              card to edit
+              {checklists.length === 1 ? 'Checklist' : 'Checklists'} · Drag or
+              click any card to edit
             </p>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -712,18 +861,53 @@ export const ChecklistSection: React.FC<ChecklistSectionProps> = ({
                   totalCount > 0
                     ? Math.round((doneCount / totalCount) * 100)
                     : 0;
+                const isDragging = draggedChecklistId === list.id;
+                const isDropTarget = checklistDropTarget?.id === list.id;
 
                 return (
-                  <button
+                  <div
                     key={list.id}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
+                    draggable
+                    onDragStart={(e) => handleChecklistDragStart(e, list.id)}
+                    onDragOver={(e) =>
+                      handleChecklistDragOver(e, list.id, 'horizontal')
+                    }
+                    onDrop={(e) =>
+                      handleChecklistDrop(e, list.id, 'horizontal')
+                    }
+                    onDragEnd={handleChecklistDragEnd}
                     onClick={() => setEditorModalChecklistId(list.id)}
-                    className="text-left rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600 p-5 shadow-xs transition-colors flex flex-col justify-between gap-4 group"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setEditorModalChecklistId(list.id);
+                      }
+                    }}
+                    className={`text-left rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600 p-5 shadow-xs transition-colors flex flex-col justify-between gap-4 cursor-pointer group ${
+                      isDragging ? 'opacity-45' : ''
+                    } ${
+                      isDropTarget
+                        ? 'ring-2 ring-slate-900/40 dark:ring-slate-100/40'
+                        : ''
+                    }`}
                   >
-                    <div className="flex items-start justify-between gap-3 w-full">
-                      <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 line-clamp-2 break-words">
-                        {list.title}
-                      </h3>
+                    <div className="flex items-start justify-between gap-2 w-full">
+                      <div className="flex items-start gap-2 min-w-0">
+                        <span
+                          aria-hidden="true"
+                          title="Drag to reorder"
+                          onClick={(e) => e.stopPropagation()}
+                          className="mt-0.5 text-slate-300 dark:text-slate-600 hover:text-slate-500 dark:hover:text-slate-400 cursor-grab active:cursor-grabbing shrink-0"
+                        >
+                          <GripVertical className="w-4 h-4" />
+                        </span>
+                        <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 line-clamp-2 break-words">
+                          {list.title}
+                        </h3>
+                      </div>
+
                       <span className="p-1.5 rounded-lg text-slate-400 group-hover:text-slate-700 dark:group-hover:text-slate-200 group-hover:bg-slate-100 dark:group-hover:bg-slate-800 shrink-0 transition-colors">
                         <Pencil className="w-3.5 h-3.5" />
                       </span>
@@ -748,7 +932,7 @@ export const ChecklistSection: React.FC<ChecklistSectionProps> = ({
                         />
                       </div>
                     </div>
-                  </button>
+                  </div>
                 );
               })}
             </div>

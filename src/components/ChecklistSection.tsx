@@ -13,8 +13,9 @@ import {
 } from 'lucide-react';
 import type { ChecklistCollection, ChecklistTask } from '../types/vault';
 import {
-  parseMarkdownChecklist,
-  type ParsedChecklistTask,
+  parseMarkdownChecklists,
+  readMarkdownFile,
+  type ParsedChecklistDraft,
 } from '../services/markdownImport';
 import { MarkdownImportModal } from './MarkdownImportModal';
 import { ChecklistEditorModal } from './ChecklistEditorModal';
@@ -45,10 +46,10 @@ export const ChecklistSection: React.FC<ChecklistSectionProps> = ({
   const [newListTitle, setNewListTitle] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
   const [importPreview, setImportPreview] = useState<{
     fileName: string;
-    title: string;
-    tasks: ParsedChecklistTask[];
+    checklists: ParsedChecklistDraft[];
   } | null>(null);
 
   // Workspace HTML5 drag-and-drop state
@@ -192,41 +193,61 @@ export const ChecklistSection: React.FC<ChecklistSectionProps> = ({
   const handleMarkdownFileChange = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
+    const input = e.target;
+    const file = input.files?.[0];
     if (!file) return;
-    const text = await file.text();
-    const parsed = parseMarkdownChecklist(text, file.name);
-    setImportPreview({
-      fileName: file.name,
-      title: parsed.suggestedTitle,
-      tasks: parsed.tasks,
-    });
+    setImportError(null);
+    try {
+      const text = await readMarkdownFile(file);
+      const parsed = parseMarkdownChecklists(text, file.name);
+      setImportPreview({
+        fileName: file.name,
+        checklists: parsed,
+      });
+    } catch (err) {
+      setImportError(
+        err instanceof Error ? err.message : 'Could not read Markdown file.'
+      );
+    } finally {
+      input.value = '';
+    }
   };
 
   const handleConfirmImport = () => {
     if (!importPreview) return;
-    const title = importPreview.title.trim();
-    const selectedTasks = importPreview.tasks.filter((t) => t.selected);
-    if (!title || selectedTasks.length === 0) return;
+    const selectedDrafts = importPreview.checklists.filter(
+      (c) =>
+        c.selected &&
+        c.title.trim().length > 0 &&
+        c.tasks.some((t) => t.selected)
+    );
+    if (selectedDrafts.length === 0) return;
 
-    const now = Date.now();
-    const created: ChecklistCollection = {
-      id: `chk_${crypto.randomUUID()}`,
-      title,
-      tasks: selectedTasks.map((t, idx) => ({
-        id: `task_${crypto.randomUUID()}`,
-        title: t.title,
-        completed: t.completed,
-        createdAt: now + idx,
-      })),
-      createdAt: now,
-      updatedAt: now,
-    };
+    const baseTime = Date.now();
+    const createdCollections: ChecklistCollection[] = selectedDrafts.map(
+      (draft, listIdx) => {
+        const listTime = baseTime + listIdx * 100;
+        const selectedTasks = draft.tasks.filter((t) => t.selected);
+        return {
+          id: `chk_${crypto.randomUUID()}`,
+          title: draft.title.trim(),
+          tasks: selectedTasks.map((t, taskIdx) => ({
+            id: `task_${crypto.randomUUID()}`,
+            title: t.title,
+            completed: t.completed,
+            createdAt: listTime + taskIdx,
+          })),
+          createdAt: listTime,
+          updatedAt: listTime,
+        };
+      }
+    );
 
-    onSaveChecklists([created, ...checklists], true);
+    onSaveChecklists([...createdCollections, ...checklists], true);
     setImportPreview(null);
-    setEditorModalChecklistId(created.id);
+    if (createdCollections.length === 1) {
+      setEditorModalChecklistId(createdCollections[0].id);
+    }
   };
 
   // Workspace drag-and-drop handlers
@@ -584,19 +605,27 @@ export const ChecklistSection: React.FC<ChecklistSectionProps> = ({
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <input
                 ref={fileInputRef}
+                id="checklist-md-file-input"
                 type="file"
-                accept=".md,.markdown,text/markdown,text/plain"
+                accept=".md,.markdown,.txt,text/markdown,text/plain"
                 onChange={(e) => void handleMarkdownFileChange(e)}
-                className="hidden"
+                className="sr-only"
               />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131720] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+              <label
+                htmlFor="checklist-md-file-input"
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    fileInputRef.current?.click();
+                  }
+                }}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131720] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <FileUp className="w-4 h-4" />
                 <span>Import .md</span>
-              </button>
+              </label>
 
               <button
                 type="button"
@@ -608,6 +637,19 @@ export const ChecklistSection: React.FC<ChecklistSectionProps> = ({
               </button>
             </div>
           </div>
+
+          {importError && (
+            <div className="px-4 py-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs font-medium text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2">
+              <span>{importError}</span>
+              <button
+                type="button"
+                onClick={() => setImportError(null)}
+                className="underline"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
 
           {creatingList && (
             <form
@@ -732,18 +774,49 @@ export const ChecklistSection: React.FC<ChecklistSectionProps> = ({
         mode="checklist"
         isOpen={Boolean(importPreview)}
         fileName={importPreview?.fileName ?? ''}
-        checklistTitle={importPreview?.title ?? ''}
-        tasks={importPreview?.tasks ?? []}
-        onChangeChecklistTitle={(title) =>
-          setImportPreview((prev) => (prev ? { ...prev, title } : null))
-        }
-        onToggleTask={(taskId) =>
+        checklists={importPreview?.checklists ?? []}
+        onChangeChecklistTitle={(checklistId, title) =>
           setImportPreview((prev) =>
             prev
               ? {
                   ...prev,
-                  tasks: prev.tasks.map((t) =>
-                    t.id === taskId ? { ...t, selected: !t.selected } : t
+                  checklists: prev.checklists.map((c) =>
+                    c.id === checklistId ? { ...c, title } : c
+                  ),
+                }
+              : null
+          )
+        }
+        onToggleChecklist={(checklistId) =>
+          setImportPreview((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  checklists: prev.checklists.map((c) =>
+                    c.id === checklistId
+                      ? { ...c, selected: !c.selected }
+                      : c
+                  ),
+                }
+              : null
+          )
+        }
+        onToggleTask={(checklistId, taskId) =>
+          setImportPreview((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  checklists: prev.checklists.map((c) =>
+                    c.id === checklistId
+                      ? {
+                          ...c,
+                          tasks: c.tasks.map((t) =>
+                            t.id === taskId
+                              ? { ...t, selected: !t.selected }
+                              : t
+                          ),
+                        }
+                      : c
                   ),
                 }
               : null
@@ -754,7 +827,11 @@ export const ChecklistSection: React.FC<ChecklistSectionProps> = ({
             prev
               ? {
                   ...prev,
-                  tasks: prev.tasks.map((t) => ({ ...t, selected })),
+                  checklists: prev.checklists.map((c) => ({
+                    ...c,
+                    selected,
+                    tasks: c.tasks.map((t) => ({ ...t, selected })),
+                  })),
                 }
               : null
           )

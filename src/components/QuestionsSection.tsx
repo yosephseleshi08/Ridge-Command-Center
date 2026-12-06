@@ -15,6 +15,7 @@ import {
 import type { QuestionItem } from '../types/vault';
 import {
   parseMarkdownQuestions,
+  readMarkdownFile,
   type ParsedQuestionDraft,
 } from '../services/markdownImport';
 import { MarkdownImportModal } from './MarkdownImportModal';
@@ -46,6 +47,7 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
   const [newTitle, setNewTitle] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
   const [importPreview, setImportPreview] = useState<{
     fileName: string;
     items: ParsedQuestionDraft[];
@@ -139,15 +141,24 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
   const handleMarkdownFileChange = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
+    const input = e.target;
+    const file = input.files?.[0];
     if (!file) return;
-    const text = await file.text();
-    const parsed = parseMarkdownQuestions(text);
-    setImportPreview({
-      fileName: file.name,
-      items: parsed,
-    });
+    setImportError(null);
+    try {
+      const text = await readMarkdownFile(file);
+      const parsed = parseMarkdownQuestions(text);
+      setImportPreview({
+        fileName: file.name,
+        items: parsed,
+      });
+    } catch (err) {
+      setImportError(
+        err instanceof Error ? err.message : 'Could not read Markdown file.'
+      );
+    } finally {
+      input.value = '';
+    }
   };
 
   const handleConfirmImport = () => {
@@ -574,19 +585,27 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <input
                 ref={fileInputRef}
+                id="questions-md-file-input"
                 type="file"
-                accept=".md,.markdown,text/markdown,text/plain"
+                accept=".md,.markdown,.txt,text/markdown,text/plain"
                 onChange={(e) => void handleMarkdownFileChange(e)}
-                className="hidden"
+                className="sr-only"
               />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131720] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+              <label
+                htmlFor="questions-md-file-input"
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    fileInputRef.current?.click();
+                  }
+                }}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131720] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <FileUp className="w-4 h-4" />
                 <span>Import .md</span>
-              </button>
+              </label>
 
               <button
                 type="button"
@@ -598,6 +617,19 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
               </button>
             </div>
           </div>
+
+          {importError && (
+            <div className="px-4 py-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs font-medium text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2">
+              <span>{importError}</span>
+              <button
+                type="button"
+                onClick={() => setImportError(null)}
+                className="underline"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
 
           {creatingQuestion && (
             <form

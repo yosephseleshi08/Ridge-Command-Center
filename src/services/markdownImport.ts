@@ -5,9 +5,11 @@ export interface ParsedChecklistTask {
   selected: boolean;
 }
 
-export interface ParsedChecklistResult {
-  suggestedTitle: string;
+export interface ParsedChecklistDraft {
+  id: string;
+  title: string;
   tasks: ParsedChecklistTask[];
+  selected: boolean;
 }
 
 export interface ParsedQuestionDraft {
@@ -23,14 +25,60 @@ export function deriveTitleFromFileName(fileName: string): string {
   return cleaned || 'Imported Checklist';
 }
 
-export function parseMarkdownChecklist(
+export async function readMarkdownFile(file: File): Promise<string> {
+  if (typeof file.text === 'function') {
+    try {
+      return await file.text();
+    } catch {
+      // Fallback to FileReader below
+    }
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () =>
+      resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () =>
+      reject(reader.error || new Error('Failed to read Markdown file.'));
+    reader.readAsText(file);
+  });
+}
+
+function cleanInlineMarkdown(raw: string): string {
+  return raw
+    .replace(/\*\*([\s\S]+?)\*\*/g, '$1')
+    .replace(/__([\s\S]+?)__/g, '$1')
+    .replace(/(^|\s)\*([^*\n]+)\*(?=$|\s|[.,!?:;])/g, '$1$2')
+    .trim();
+}
+
+function cleanChecklistHeader(rawHeader: string): string {
+  const withoutCheckGlyph = rawHeader
+    .replace(/^(?:[☐☑✅✓✗✘]\s*|\[[ xX]\]\s*)+/, '')
+    .trim();
+  return cleanInlineMarkdown(withoutCheckGlyph) || rawHeader.trim();
+}
+
+export function parseMarkdownChecklists(
   markdown: string,
   fileName: string
-): ParsedChecklistResult {
+): ParsedChecklistDraft[] {
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
-  let suggestedTitle = '';
+  const fallbackTitle = deriveTitleFromFileName(fileName);
+
+  const drafts: ParsedChecklistDraft[] = [];
+  let currentDraft: ParsedChecklistDraft | null = null;
   let inCodeFence = false;
-  const tasks: ParsedChecklistTask[] = [];
+
+  const ensureDraft = (title: string): ParsedChecklistDraft => {
+    const draft: ParsedChecklistDraft = {
+      id: `imp_chk_${crypto.randomUUID()}`,
+      title,
+      tasks: [],
+      selected: true,
+    };
+    drafts.push(draft);
+    return draft;
+  };
 
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
@@ -41,14 +89,20 @@ export function parseMarkdownChecklist(
     }
     if (inCodeFence) continue;
 
-    if (!suggestedTitle && tasks.length === 0) {
-      const h1Match = trimmed.match(/^#\s+(.+?)\s*#*$/);
-      if (h1Match && h1Match[1].trim()) {
-        suggestedTitle = h1Match[1].trim();
-        continue;
+    // Markdown header starts a new checklist section
+    const headerMatch = trimmed.match(/^(#{1,6})\s+(.+?)\s*#*$/);
+    if (headerMatch && headerMatch[2].trim()) {
+      const cleanedTitle = cleanChecklistHeader(headerMatch[2]);
+      if (currentDraft && currentDraft.tasks.length === 0) {
+        // Previous header had no tasks (e.g. parent document heading); replace its title
+        currentDraft.title = cleanedTitle;
+      } else {
+        currentDraft = ensureDraft(cleanedTitle);
       }
+      continue;
     }
 
+    // Markdown list item (- , * , + , 1. , 1) )
     const listMatch = rawLine.match(/^\s*(?:[-*+]|\d+[.)])\s+(.+)$/);
     if (!listMatch) continue;
 
@@ -61,9 +115,14 @@ export function parseMarkdownChecklist(
       itemText = checkboxMatch[2].trim();
     }
 
+    itemText = cleanInlineMarkdown(itemText);
     if (!itemText) continue;
 
-    tasks.push({
+    if (!currentDraft) {
+      currentDraft = ensureDraft(fallbackTitle);
+    }
+
+    currentDraft.tasks.push({
       id: `imp_task_${crypto.randomUUID()}`,
       title: itemText,
       completed,
@@ -71,15 +130,12 @@ export function parseMarkdownChecklist(
     });
   }
 
-  return {
-    suggestedTitle: suggestedTitle || deriveTitleFromFileName(fileName),
-    tasks,
-  };
+  // Only keep checklists that actually contain tasks
+  return drafts.filter((draft) => draft.tasks.length > 0);
 }
 
 function finalizeDescription(lines: string[]): string {
-  const joined = lines.join('\n').trim();
-  return joined;
+  return lines.join('\n').trim();
 }
 
 export function parseMarkdownQuestions(
@@ -117,7 +173,7 @@ export function parseMarkdownQuestions(
         flushActiveHeader();
         const draft: ParsedQuestionDraft = {
           id: `imp_q_${crypto.randomUUID()}`,
-          title: headerMatch[2].trim(),
+          title: cleanChecklistHeader(headerMatch[2]),
           description: '',
           source: 'header',
           selected: true,
@@ -132,7 +188,7 @@ export function parseMarkdownQuestions(
         /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.+)$/
       );
       if (bulletMatch) {
-        const bulletText = bulletMatch[1].trim();
+        const bulletText = cleanInlineMarkdown(bulletMatch[1].trim());
         if (bulletText.endsWith('?')) {
           flushActiveHeader();
           results.push({

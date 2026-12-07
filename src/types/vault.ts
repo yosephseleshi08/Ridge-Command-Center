@@ -25,6 +25,7 @@ export interface ChecklistCollection {
 export interface QuestionItem {
   id: string;
   title: string;
+  category?: string;
   answered: boolean;
   showAnswer: boolean;
   showDescription: boolean;

@@ -10,6 +10,7 @@ import type { QuestionItem } from '../types/vault';
 
 interface QuestionEditorModalProps {
   question: QuestionItem | null;
+  existingCategories?: string[];
   onClose: () => void;
   onUpdateQuestion: (
     id: string,
@@ -21,16 +22,19 @@ interface QuestionEditorModalProps {
 
 export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
   question,
+  existingCategories = [],
   onClose,
   onUpdateQuestion,
   onDeleteQuestion,
 }) => {
   const [draftTitle, setDraftTitle] = useState('');
+  const [draftCategory, setDraftCategory] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
     if (question) {
       setDraftTitle(question.title);
+      setDraftCategory(question.category ?? '');
       setConfirmDelete(false);
     }
   }, [question?.id]);
@@ -38,8 +42,9 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
   useEffect(() => {
     if (question) {
       setDraftTitle(question.title);
+      setDraftCategory(question.category ?? '');
     }
-  }, [question?.title, question]);
+  }, [question?.title, question?.category, question]);
 
   useEffect(() => {
     if (!question) return;
@@ -65,6 +70,18 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
     }
   };
 
+  const commitCategory = () => {
+    const trimmed = draftCategory.trim();
+    const current = (question.category ?? '').trim();
+    if (trimmed !== current) {
+      onUpdateQuestion(
+        question.id,
+        { category: trimmed || undefined },
+        true
+      );
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
@@ -74,12 +91,13 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           commitTitle();
+          commitCategory();
           onClose();
         }
       }}
     >
       <div className="w-full max-w-2xl max-h-[88vh] flex flex-col rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
-        {/* Modal Header: Edit Question Title & Status */}
+        {/* Modal Header: Edit Question Title, Phase/Category & Status */}
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 space-y-3 shrink-0">
           <div className="flex items-center justify-between gap-3">
             <label
@@ -118,6 +136,7 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
                 type="button"
                 onClick={() => {
                   commitTitle();
+                  commitCategory();
                   onClose();
                 }}
                 aria-label="Close question editor"
@@ -156,6 +175,39 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
                   <span>Save Title</span>
                 </button>
               )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="editor-question-category"
+              className="text-xs font-medium text-slate-500 dark:text-slate-400 shrink-0"
+            >
+              Phase / Category
+            </label>
+            <input
+              id="editor-question-category"
+              type="text"
+              list="question-categories-list"
+              value={draftCategory}
+              onChange={(e) => setDraftCategory(e.target.value)}
+              onBlur={commitCategory}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitCategory();
+                  (e.currentTarget as HTMLInputElement).blur();
+                }
+              }}
+              placeholder="Optional (e.g. Phase 1: Strategy & Positioning)"
+              className="flex-1 px-3 py-1.5 rounded-lg text-xs bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none focus:border-slate-400 dark:focus:border-slate-600"
+            />
+            {existingCategories.length > 0 && (
+              <datalist id="question-categories-list">
+                {existingCategories.map((cat) => (
+                  <option key={cat} value={cat} />
+                ))}
+              </datalist>
+            )}
           </div>
         </div>
 
@@ -317,6 +369,7 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
             type="button"
             onClick={() => {
               commitTitle();
+              commitCategory();
               onClose();
             }}
             className="px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors ml-auto"

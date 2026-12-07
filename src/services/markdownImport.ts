@@ -16,6 +16,7 @@ export interface ParsedQuestionDraft {
   id: string;
   title: string;
   description: string;
+  category?: string;
   source: 'header' | 'bullet';
   selected: boolean;
 }
@@ -134,80 +135,352 @@ export function parseMarkdownChecklists(
   return drafts.filter((draft) => draft.tasks.length > 0);
 }
 
-function finalizeDescription(lines: string[]): string {
-  return lines.join('\n').trim();
+interface MarkdownSectionBlock {
+  level: number;
+  headerTitle: string | null;
+  lines: string[];
 }
 
-export function parseMarkdownQuestions(
-  markdown: string
-): ParsedQuestionDraft[] {
+interface TopLevelBullet {
+  indent: number;
+  rawText: string;
+  hasCheckbox: boolean;
+  nestedLines: string[];
+}
+
+function getIndentWidth(line: string): number {
+  const expanded = line.replace(/\t/g, '  ');
+  const match = expanded.match(/^(\s*)/);
+  return match ? match[1].length : 0;
+}
+
+function stripBulletAndCheckbox(rawContent: string): {
+  text: string;
+  hasCheckbox: boolean;
+} {
+  const checkboxMatch = rawContent.match(/^\[([ xX])\]\s+(.+)$/);
+  if (checkboxMatch) {
+    return { text: checkboxMatch[2].trim(), hasCheckbox: true };
+  }
+  return { text: rawContent.trim(), hasCheckbox: false };
+}
+
+function splitSections(markdown: string): MarkdownSectionBlock[] {
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
-  const results: ParsedQuestionDraft[] = [];
-
-  let inCodeFence = false;
-  let activeHeaderItem: ParsedQuestionDraft | null = null;
-  let descriptionLines: string[] = [];
-
-  const flushActiveHeader = () => {
-    if (activeHeaderItem) {
-      activeHeaderItem.description = finalizeDescription(descriptionLines);
-      activeHeaderItem = null;
-      descriptionLines = [];
-    }
+  const sections: MarkdownSectionBlock[] = [];
+  let current: MarkdownSectionBlock = {
+    level: 0,
+    headerTitle: null,
+    lines: [],
   };
+  let inCodeFence = false;
 
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
-
     if (/^(```|~~~)/.test(trimmed)) {
       inCodeFence = !inCodeFence;
-      if (activeHeaderItem) {
-        descriptionLines.push(rawLine);
-      }
+      current.lines.push(rawLine);
       continue;
     }
 
     if (!inCodeFence) {
       const headerMatch = trimmed.match(/^(#{1,6})\s+(.+?)\s*#*$/);
       if (headerMatch && headerMatch[2].trim()) {
-        flushActiveHeader();
-        const draft: ParsedQuestionDraft = {
-          id: `imp_q_${crypto.randomUUID()}`,
-          title: cleanChecklistHeader(headerMatch[2]),
-          description: '',
-          source: 'header',
-          selected: true,
-        };
-        results.push(draft);
-        activeHeaderItem = draft;
-        descriptionLines = [];
-        continue;
-      }
-
-      const bulletMatch = rawLine.match(
-        /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.+)$/
-      );
-      if (bulletMatch) {
-        const bulletText = cleanInlineMarkdown(bulletMatch[1].trim());
-        if (bulletText.endsWith('?')) {
-          flushActiveHeader();
-          results.push({
-            id: `imp_q_${crypto.randomUUID()}`,
-            title: bulletText,
-            description: '',
-            source: 'bullet',
-            selected: true,
-          });
-          continue;
+        if (current.headerTitle !== null || current.lines.length > 0) {
+          sections.push(current);
         }
+        current = {
+          level: headerMatch[1].length,
+          headerTitle: cleanChecklistHeader(headerMatch[2]),
+          lines: [],
+        };
+        continue;
       }
     }
 
-    if (activeHeaderItem) {
-      descriptionLines.push(rawLine);
+    current.lines.push(rawLine);
+  }
+
+  if (current.headerTitle !== null || current.lines.length > 0) {
+    sections.push(current);
+  }
+
+  return sections;
+}
+
+function extractBulletTitleAndDescription(
+  rawText: string,
+  nestedLines: string[]
+): { title: string; description: string } {
+  let title = '';
+  let inlineDesc = '';
+
+  const boldLeadMatch = rawText.match(/^\*\*([\s\S]+?)\*\*\s*(.*)$/);
+  if (boldLeadMatch) {
+    const boldClean = cleanInlineMarkdown(boldLeadMatch[1]);
+    const restRaw = boldLeadMatch[2].trim();
+    const restClean = cleanInlineMarkdown(restRaw);
+
+    if (!restClean) {
+      title =
+        nestedLines.length > 0 && boldClean.endsWith(':')
+          ? boldClean.slice(0, -1).trim()
+          : boldClean;
+    } else if (boldClean.endsWith(':')) {
+      title = boldClean.slice(0, -1).trim();
+      inlineDesc = restClean;
+    } else if (
+      /[.!?]["'”’)]?$/.test(boldClean) &&
+      /^[A-Z0-9"'“(]/.test(restClean)
+    ) {
+      title = boldClean;
+      inlineDesc = restClean;
+    } else {
+      title = cleanInlineMarkdown(rawText);
+    }
+  } else {
+    title = cleanInlineMarkdown(rawText);
+    if (nestedLines.length > 0 && title.endsWith(':')) {
+      title = title.slice(0, -1).trim();
     }
   }
 
-  flushActiveHeader();
+  const formattedNested = nestedLines
+    .map((line) => {
+      const listMatch = line.match(/^\s*(?:[-*+]|\d+[.)])\s+(.+)$/);
+      if (listMatch) {
+        const { text } = stripBulletAndCheckbox(listMatch[1]);
+        const cleaned = cleanInlineMarkdown(text);
+        return cleaned ? `- ${cleaned}` : '';
+      }
+      return cleanInlineMarkdown(line.trim());
+    })
+    .filter(Boolean);
+
+  const description = [inlineDesc, ...formattedNested]
+    .filter(Boolean)
+    .join('\n')
+    .trim();
+
+  return { title: title || cleanInlineMarkdown(rawText), description };
+}
+
+function collectSectionElements(lines: string[]): {
+  topBullets: TopLevelBullet[];
+  proseLines: string[];
+} {
+  const topBullets: TopLevelBullet[] = [];
+  const proseLines: string[] = [];
+  let currentBullet: TopLevelBullet | null = null;
+  let baseIndent: number | null = null;
+  let inCodeFence = false;
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (/^(```|~~~)/.test(trimmed)) {
+      inCodeFence = !inCodeFence;
+      if (currentBullet) {
+        currentBullet.nestedLines.push(rawLine);
+      } else {
+        proseLines.push(rawLine);
+      }
+      continue;
+    }
+
+    if (!inCodeFence) {
+      const listMatch = rawLine.match(/^\s*(?:[-*+]|\d+[.)])\s+(.+)$/);
+      if (listMatch) {
+        const indent = getIndentWidth(rawLine);
+        const { text, hasCheckbox } = stripBulletAndCheckbox(listMatch[1]);
+
+        if (currentBullet && baseIndent !== null && indent > baseIndent) {
+          currentBullet.nestedLines.push(rawLine);
+        } else {
+          if (baseIndent === null || indent < baseIndent) {
+            baseIndent = indent;
+          }
+          currentBullet = {
+            indent,
+            rawText: text,
+            hasCheckbox,
+            nestedLines: [],
+          };
+          topBullets.push(currentBullet);
+        }
+        continue;
+      }
+    }
+
+    if (!trimmed) {
+      if (currentBullet) {
+        // Blank line ends association with indented continuation only if next non-empty is not indented
+        continue;
+      }
+      proseLines.push(rawLine);
+      continue;
+    }
+
+    const indent = getIndentWidth(rawLine);
+    if (currentBullet && baseIndent !== null && indent > baseIndent) {
+      currentBullet.nestedLines.push(rawLine);
+    } else {
+      currentBullet = null;
+      proseLines.push(rawLine);
+    }
+  }
+
+  return { topBullets, proseLines };
+}
+
+function looksLikePhaseOrGroupHeader(title: string): boolean {
+  return /^(?:phase|stage|part|section|module|step|chapter|category)\b/i.test(
+    title.trim()
+  );
+}
+
+export function parseMarkdownQuestions(
+  markdown: string
+): ParsedQuestionDraft[] {
+  const sections = splitSections(markdown);
+  const results: ParsedQuestionDraft[] = [];
+
+  // Track active heading hierarchy by level (1..6) for categorizing child header questions
+  const headingStack: Array<{ level: number; title: string; hasOwnContent: boolean }> =
+    [];
+
+  // Count how many container-only headers exist (e.g. `# Phase 1`, `# Phase 2`)
+  const containerHeaderCount = sections.filter((s) => {
+    if (!s.headerTitle) return false;
+    const { topBullets, proseLines } = collectSectionElements(s.lines);
+    return topBullets.length === 0 && proseLines.join('').trim() === '';
+  }).length;
+
+  for (const section of sections) {
+    const { topBullets, proseLines } = collectSectionElements(section.lines);
+    const proseText = proseLines.join('\n').trim();
+
+    if (section.headerTitle === null) {
+      // Unheaded top-level content: keep '?' questions, or all checkbox/list items if none end with '?'
+      const hasAnyQuestionMark = topBullets.some((b) =>
+        cleanInlineMarkdown(b.rawText).endsWith('?')
+      );
+      const selectedBullets = hasAnyQuestionMark
+        ? topBullets.filter((b) => cleanInlineMarkdown(b.rawText).endsWith('?'))
+        : topBullets;
+
+      for (const bullet of selectedBullets) {
+        const { title, description } = extractBulletTitleAndDescription(
+          bullet.rawText,
+          bullet.nestedLines
+        );
+        if (!title) continue;
+        results.push({
+          id: `imp_q_${crypto.randomUUID()}`,
+          title,
+          description,
+          source: 'bullet',
+          selected: true,
+        });
+      }
+      continue;
+    }
+
+    const headerTitle = section.headerTitle;
+
+    // Maintain parent heading stack
+    while (
+      headingStack.length > 0 &&
+      headingStack[headingStack.length - 1].level >= section.level
+    ) {
+      headingStack.pop();
+    }
+
+    const hasListItems = topBullets.length > 0;
+    const hasProse = proseText.length > 0;
+
+    if (!hasListItems && !hasProse) {
+      // Empty container header (e.g. document title or parent Phase heading)
+      headingStack.push({
+        level: section.level,
+        title: headerTitle,
+        hasOwnContent: false,
+      });
+      continue;
+    }
+
+    // If this header itself is a Phase/Category container for a list of items
+    // (any non-'?' heading containing list items, OR a '?' heading whose bullets are also '?'/checkboxes)
+    const allBulletsAreQuestionsOrChecks =
+      hasListItems &&
+      topBullets.every(
+        (b) => b.hasCheckbox || cleanInlineMarkdown(b.rawText).endsWith('?')
+      );
+
+    if (
+      hasListItems &&
+      (!headerTitle.endsWith('?') || allBulletsAreQuestionsOrChecks)
+    ) {
+      headingStack.push({
+        level: section.level,
+        title: headerTitle,
+        hasOwnContent: true,
+      });
+
+      for (const bullet of topBullets) {
+        const { title, description } = extractBulletTitleAndDescription(
+          bullet.rawText,
+          bullet.nestedLines
+        );
+        if (!title) continue;
+        results.push({
+          id: `imp_q_${crypto.randomUUID()}`,
+          title,
+          description,
+          category: headerTitle,
+          source: 'bullet',
+          selected: true,
+        });
+      }
+      continue;
+    }
+
+    // Otherwise, the header itself is a Question card with prose (and optional non-question bullets) as its Yellow Description
+    const parentGroup = [...headingStack]
+      .reverse()
+      .find(
+        (h) =>
+          !h.hasOwnContent &&
+          (looksLikePhaseOrGroupHeader(h.title) || containerHeaderCount >= 2)
+      );
+
+    const combinedDescriptionLines: string[] = [];
+    if (proseText) {
+      combinedDescriptionLines.push(cleanInlineMarkdown(proseText));
+    }
+    for (const bullet of topBullets) {
+      const cleaned = cleanInlineMarkdown(bullet.rawText);
+      if (cleaned) combinedDescriptionLines.push(`- ${cleaned}`);
+      for (const nested of bullet.nestedLines) {
+        const nestedClean = cleanInlineMarkdown(nested.trim());
+        if (nestedClean) combinedDescriptionLines.push(`  ${nestedClean}`);
+      }
+    }
+
+    headingStack.push({
+      level: section.level,
+      title: headerTitle,
+      hasOwnContent: true,
+    });
+
+    results.push({
+      id: `imp_q_${crypto.randomUUID()}`,
+      title: headerTitle,
+      description: combinedDescriptionLines.join('\n').trim(),
+      category: parentGroup?.title,
+      source: 'header',
+      selected: true,
+    });
+  }
+
   return results;
 }

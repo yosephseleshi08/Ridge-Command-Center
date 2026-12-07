@@ -2,12 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
-  ChevronRight,
   Circle,
+  ChevronRight,
   ClipboardCheck,
   FileUp,
   GripVertical,
   HelpCircle,
+  Layers,
   Pencil,
   Plus,
   Settings,
@@ -29,6 +30,9 @@ interface QuestionsSectionProps {
 
 type QuestionsSubPage = 'workspace' | 'editor';
 
+const ALL_CATEGORIES = '__ALL__';
+const UNCATEGORIZED_KEY = '__UNCATEGORIZED__';
+
 export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
   questions,
   onSaveQuestions,
@@ -41,6 +45,8 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
   const [editorModalQuestionId, setEditorModalQuestionId] = useState<
     string | null
   >(null);
+  const [selectedCategory, setSelectedCategory] =
+    useState<string>(ALL_CATEGORIES);
 
   // Editor creation & markdown import state
   const [creatingQuestion, setCreatingQuestion] = useState(false);
@@ -61,6 +67,36 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
     id: string;
     position: 'above' | 'below';
   } | null>(null);
+
+  const categories = useMemo(() => {
+    const seen = new Set<string>();
+    const ordered: string[] = [];
+    for (const q of questions) {
+      const cat = q.category?.trim();
+      if (cat && !seen.has(cat)) {
+        seen.add(cat);
+        ordered.push(cat);
+      }
+    }
+    return ordered;
+  }, [questions]);
+
+  const hasUncategorized = useMemo(
+    () =>
+      categories.length > 0 && questions.some((q) => !q.category?.trim()),
+    [categories.length, questions]
+  );
+
+  useEffect(() => {
+    if (selectedCategory === ALL_CATEGORIES) return;
+    if (selectedCategory === UNCATEGORIZED_KEY) {
+      if (!hasUncategorized) setSelectedCategory(ALL_CATEGORIES);
+      return;
+    }
+    if (!categories.includes(selectedCategory)) {
+      setSelectedCategory(ALL_CATEGORIES);
+    }
+  }, [categories, hasUncategorized, selectedCategory]);
 
   useEffect(() => {
     if (focusedQuestionId) {
@@ -100,14 +136,54 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
     [questions, editorModalQuestionId]
   );
 
+  const filteredQuestions = useMemo(() => {
+    if (selectedCategory === ALL_CATEGORIES) return questions;
+    if (selectedCategory === UNCATEGORIZED_KEY) {
+      return questions.filter((q) => !q.category?.trim());
+    }
+    return questions.filter((q) => q.category?.trim() === selectedCategory);
+  }, [questions, selectedCategory]);
+
+  const groupedQuestions = useMemo(() => {
+    if (categories.length === 0) return null;
+    if (selectedCategory !== ALL_CATEGORIES) {
+      const label =
+        selectedCategory === UNCATEGORIZED_KEY ? 'General' : selectedCategory;
+      return [{ key: selectedCategory, label, items: filteredQuestions }];
+    }
+
+    const groupMap = new Map<string, QuestionItem[]>();
+    for (const q of questions) {
+      const cat = q.category?.trim() || UNCATEGORIZED_KEY;
+      const bucket = groupMap.get(cat);
+      if (bucket) {
+        bucket.push(q);
+      } else {
+        groupMap.set(cat, [q]);
+      }
+    }
+
+    return Array.from(groupMap.entries()).map(([key, items]) => ({
+      key,
+      label: key === UNCATEGORIZED_KEY ? 'General' : key,
+      items,
+    }));
+  }, [categories.length, filteredQuestions, questions, selectedCategory]);
+
   const handleCreateQuestion = (e: React.FormEvent) => {
     e.preventDefault();
     const title = newTitle.trim();
     if (!title) return;
     const now = Date.now();
+    const defaultCategory =
+      selectedCategory !== ALL_CATEGORIES &&
+      selectedCategory !== UNCATEGORIZED_KEY
+        ? selectedCategory
+        : undefined;
     const item: QuestionItem = {
       id: `q_${crypto.randomUUID()}`,
       title,
+      category: defaultCategory,
       answered: false,
       showAnswer: true,
       showDescription: true,
@@ -170,6 +246,7 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
     const createdQuestions: QuestionItem[] = selectedItems.map((draft, idx) => ({
       id: `q_${crypto.randomUUID()}`,
       title: draft.title,
+      category: draft.category?.trim() || undefined,
       answered: false,
       showAnswer: true,
       showDescription: true,
@@ -180,6 +257,7 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
     }));
 
     onSaveQuestions([...createdQuestions, ...questions], true);
+    setSelectedCategory(ALL_CATEGORIES);
     setImportPreview(null);
   };
 
@@ -233,8 +311,8 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
     }
 
     const fromIndex = questions.findIndex((q) => q.id === sourceId);
-    const targetIndex = questions.findIndex((q) => q.id === targetId);
-    if (fromIndex === -1 || targetIndex === -1) {
+    const targetQuestion = questions.find((q) => q.id === targetId);
+    if (fromIndex === -1 || !targetQuestion) {
       setDraggedQuestionId(null);
       setDropTarget(null);
       return;
@@ -251,7 +329,16 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
           : 'below';
 
     const updated = [...questions];
-    const [moved] = updated.splice(fromIndex, 1);
+    const [rawMoved] = updated.splice(fromIndex, 1);
+    const moved: QuestionItem =
+      categories.length > 0 && rawMoved.category !== targetQuestion.category
+        ? {
+            ...rawMoved,
+            category: targetQuestion.category,
+            updatedAt: Date.now(),
+          }
+        : rawMoved;
+
     const adjustedTargetIndex = updated.findIndex((q) => q.id === targetId);
     const insertAt =
       position === 'above' ? adjustedTargetIndex : adjustedTargetIndex + 1;
@@ -267,7 +354,259 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
     setDropTarget(null);
   };
 
-  const answeredCount = questions.filter((q) => q.answered).length;
+  const answeredCount = filteredQuestions.filter((q) => q.answered).length;
+
+  const renderCategoryFilterBar = () => {
+    if (categories.length === 0) return null;
+
+    return (
+      <div
+        role="group"
+        aria-label="Filter questions by phase or category"
+        className="flex flex-wrap items-center gap-1.5"
+      >
+        <button
+          type="button"
+          onClick={() => setSelectedCategory(ALL_CATEGORIES)}
+          className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
+            selectedCategory === ALL_CATEGORIES
+              ? 'bg-slate-900 dark:bg-slate-100 border-slate-900 dark:border-slate-100 text-white dark:text-slate-900'
+              : 'bg-white dark:bg-[#131720] border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+          }`}
+        >
+          All ({questions.length})
+        </button>
+
+        {categories.map((cat) => {
+          const count = questions.filter(
+            (q) => q.category?.trim() === cat
+          ).length;
+          const active = selectedCategory === cat;
+          return (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setSelectedCategory(cat)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors max-w-full truncate ${
+                active
+                  ? 'bg-slate-900 dark:bg-slate-100 border-slate-900 dark:border-slate-100 text-white dark:text-slate-900'
+                  : 'bg-white dark:bg-[#131720] border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+              title={cat}
+            >
+              {cat} ({count})
+            </button>
+          );
+        })}
+
+        {hasUncategorized && (
+          <button
+            type="button"
+            onClick={() => setSelectedCategory(UNCATEGORIZED_KEY)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
+              selectedCategory === UNCATEGORIZED_KEY
+                ? 'bg-slate-900 dark:bg-slate-100 border-slate-900 dark:border-slate-100 text-white dark:text-slate-900'
+                : 'bg-white dark:bg-[#131720] border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+            }`}
+          >
+            General ({questions.filter((q) => !q.category?.trim()).length})
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const renderWorkspaceQuestionRow = (q: QuestionItem) => {
+    const isDragging = draggedQuestionId === q.id;
+    const showDropAbove =
+      dropTarget?.id === q.id && dropTarget.position === 'above';
+    const showDropBelow =
+      dropTarget?.id === q.id && dropTarget.position === 'below';
+
+    return (
+      <div
+        key={q.id}
+        role="button"
+        tabIndex={0}
+        draggable
+        onDragStart={(e) => handleDragStart(e, q.id)}
+        onDragOver={(e) => handleDragOver(e, q.id, 'vertical')}
+        onDrop={(e) => handleDrop(e, q.id, 'vertical')}
+        onDragEnd={handleDragEnd}
+        onClick={() => setWorkspaceQuestionId(q.id)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setWorkspaceQuestionId(q.id);
+          }
+        }}
+        className={`rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600 p-4 shadow-xs transition-colors flex items-center justify-between gap-3 cursor-pointer group ${
+          isDragging ? 'opacity-45' : ''
+        } ${
+          showDropAbove
+            ? 'border-t-2 border-t-slate-900 dark:border-t-slate-100'
+            : ''
+        } ${
+          showDropBelow
+            ? 'border-b-2 border-b-slate-900 dark:border-b-slate-100'
+            : ''
+        }`}
+      >
+        <div className="flex items-center gap-3 flex-1 min-w-0">
+          <span
+            aria-hidden="true"
+            title="Drag to reorder"
+            onClick={(e) => e.stopPropagation()}
+            className="text-slate-300 dark:text-slate-600 hover:text-slate-500 dark:hover:text-slate-400 cursor-grab active:cursor-grabbing shrink-0"
+          >
+            <GripVertical className="w-4 h-4" />
+          </span>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              updateQuestion(q.id, { answered: !q.answered }, true);
+            }}
+            aria-label={
+              q.answered
+                ? `Mark "${q.title}" as unanswered`
+                : `Mark "${q.title}" as answered`
+            }
+            className={`shrink-0 transition-colors ${
+              q.answered
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : 'text-slate-300 dark:text-slate-600 hover:text-slate-500 dark:hover:text-slate-400'
+            }`}
+          >
+            {q.answered ? (
+              <CheckCircle2 className="w-5 h-5" />
+            ) : (
+              <Circle className="w-5 h-5" />
+            )}
+          </button>
+
+          <div className="min-w-0 flex-1">
+            <p
+              className={`text-sm sm:text-base font-medium truncate ${
+                q.answered
+                  ? 'text-slate-500 dark:text-slate-400'
+                  : 'text-slate-900 dark:text-slate-100'
+              }`}
+            >
+              {q.title}
+            </p>
+            {(q.answer.trim() || q.description.trim()) && (
+              <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                {q.answer.trim() || q.description.trim()}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <span
+            className={`hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-medium border ${
+              q.answered
+                ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/70 text-emerald-700 dark:text-emerald-300'
+                : 'bg-slate-50 dark:bg-[#0B0D12] border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            {q.answered ? 'Answered' : 'Unanswered'}
+          </span>
+          <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-slate-700 dark:group-hover:text-slate-200 transition-colors" />
+        </div>
+      </div>
+    );
+  };
+
+  const renderEditorQuestionCard = (q: QuestionItem) => {
+    const isDragging = draggedQuestionId === q.id;
+    const showDropBefore =
+      dropTarget?.id === q.id && dropTarget.position === 'above';
+    const showDropAfter =
+      dropTarget?.id === q.id && dropTarget.position === 'below';
+
+    return (
+      <div
+        key={q.id}
+        role="button"
+        tabIndex={0}
+        draggable
+        onDragStart={(e) => handleDragStart(e, q.id)}
+        onDragOver={(e) => handleDragOver(e, q.id, 'horizontal')}
+        onDrop={(e) => handleDrop(e, q.id, 'horizontal')}
+        onDragEnd={handleDragEnd}
+        onClick={() => setEditorModalQuestionId(q.id)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setEditorModalQuestionId(q.id);
+          }
+        }}
+        className={`rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600 p-5 shadow-xs transition-colors flex flex-col justify-between gap-4 cursor-pointer group ${
+          isDragging ? 'opacity-45' : ''
+        } ${
+          showDropBefore
+            ? 'ring-2 ring-slate-900/40 dark:ring-slate-100/40'
+            : ''
+        } ${
+          showDropAfter
+            ? 'ring-2 ring-slate-900/40 dark:ring-slate-100/40'
+            : ''
+        }`}
+      >
+        <div className="space-y-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2 min-w-0">
+              <span
+                aria-hidden="true"
+                title="Drag to reorder"
+                onClick={(e) => e.stopPropagation()}
+                className="mt-0.5 text-slate-300 dark:text-slate-600 hover:text-slate-500 dark:hover:text-slate-400 cursor-grab active:cursor-grabbing shrink-0"
+              >
+                <GripVertical className="w-4 h-4" />
+              </span>
+              <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 line-clamp-2 break-words">
+                {q.title}
+              </h3>
+            </div>
+
+            <span className="p-1.5 rounded-lg text-slate-400 group-hover:text-slate-700 dark:group-hover:text-slate-200 group-hover:bg-slate-100 dark:group-hover:bg-slate-800 shrink-0 transition-colors">
+              <Pencil className="w-3.5 h-3.5" />
+            </span>
+          </div>
+
+          {q.description.trim() && (
+            <p className="text-xs text-amber-800/90 dark:text-amber-300/80 bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-800/40 rounded-lg px-2.5 py-1.5 line-clamp-2">
+              {q.description}
+            </p>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-xs">
+          <span
+            className={`inline-flex items-center gap-1 font-medium ${
+              q.answered
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            {q.answered ? (
+              <CheckCircle2 className="w-3.5 h-3.5" />
+            ) : (
+              <Circle className="w-3.5 h-3.5" />
+            )}
+            <span>{q.answered ? 'Answered' : 'Unanswered'}</span>
+          </span>
+
+          <span className="text-slate-400 dark:text-slate-500">
+            {q.answer.trim() ? 'Has answer' : 'No answer yet'}
+          </span>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-6">
@@ -385,9 +724,17 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
                 </button>
               </div>
 
-              <h2 className="text-xl font-semibold leading-snug text-slate-900 dark:text-slate-100 break-words">
-                {activeWorkspaceQuestion.title}
-              </h2>
+              <div className="space-y-1.5">
+                {activeWorkspaceQuestion.category?.trim() && (
+                  <p className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>{activeWorkspaceQuestion.category.trim()}</span>
+                  </p>
+                )}
+                <h2 className="text-xl font-semibold leading-snug text-slate-900 dark:text-slate-100 break-words">
+                  {activeWorkspaceQuestion.title}
+                </h2>
+              </div>
 
               {/* Yellow Description Box (first) */}
               {activeWorkspaceQuestion.showDescription && (
@@ -455,116 +802,48 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
                 )}
             </div>
           ) : (
-            /* Clean Draggable List of Questions */
-            <div className="space-y-3">
+            /* Clean Draggable List of Questions (Grouped by Phase when categorized) */
+            <div className="space-y-4">
+              {renderCategoryFilterBar()}
+
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                 <span>
-                  {answeredCount} of {questions.length} answered
+                  {answeredCount} of {filteredQuestions.length} answered
                 </span>
-                {questions.length > 1 && <span>Drag questions to reorder</span>}
+                {filteredQuestions.length > 1 && (
+                  <span>Drag questions to reorder</span>
+                )}
               </div>
 
-              <div className="space-y-2.5">
-                {questions.map((q) => {
-                  const isDragging = draggedQuestionId === q.id;
-                  const showDropAbove =
-                    dropTarget?.id === q.id && dropTarget.position === 'above';
-                  const showDropBelow =
-                    dropTarget?.id === q.id && dropTarget.position === 'below';
-
-                  return (
-                    <div
-                      key={q.id}
-                      draggable
-                      onDragStart={(e) => handleDragStart(e, q.id)}
-                      onDragOver={(e) => handleDragOver(e, q.id, 'vertical')}
-                      onDrop={(e) => handleDrop(e, q.id, 'vertical')}
-                      onDragEnd={handleDragEnd}
-                      onClick={() => setWorkspaceQuestionId(q.id)}
-                      className={`rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600 p-4 shadow-xs transition-colors flex items-center justify-between gap-3 cursor-pointer group ${
-                        isDragging ? 'opacity-45' : ''
-                      } ${
-                        showDropAbove
-                          ? 'border-t-2 border-t-slate-900 dark:border-t-slate-100'
-                          : ''
-                      } ${
-                        showDropBelow
-                          ? 'border-b-2 border-b-slate-900 dark:border-b-slate-100'
-                          : ''
-                      }`}
-                    >
-                      <div className="flex items-center gap-3 flex-1 min-w-0">
-                        <span
-                          aria-hidden="true"
-                          title="Drag to reorder"
-                          onClick={(e) => e.stopPropagation()}
-                          className="text-slate-300 dark:text-slate-600 hover:text-slate-500 dark:hover:text-slate-400 cursor-grab active:cursor-grabbing shrink-0"
-                        >
-                          <GripVertical className="w-4 h-4" />
-                        </span>
-
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            updateQuestion(
-                              q.id,
-                              { answered: !q.answered },
-                              true
-                            );
-                          }}
-                          aria-label={
-                            q.answered
-                              ? `Mark "${q.title}" as unanswered`
-                              : `Mark "${q.title}" as answered`
-                          }
-                          className={`shrink-0 transition-colors ${
-                            q.answered
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : 'text-slate-300 dark:text-slate-600 hover:text-slate-500 dark:hover:text-slate-400'
-                          }`}
-                        >
-                          {q.answered ? (
-                            <CheckCircle2 className="w-5 h-5" />
-                          ) : (
-                            <Circle className="w-5 h-5" />
-                          )}
-                        </button>
-
-                        <div className="min-w-0 flex-1">
-                          <p
-                            className={`text-sm sm:text-base font-medium truncate ${
-                              q.answered
-                                ? 'text-slate-500 dark:text-slate-400'
-                                : 'text-slate-900 dark:text-slate-100'
-                            }`}
-                          >
-                            {q.title}
-                          </p>
-                          {(q.answer.trim() || q.description.trim()) && (
-                            <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                              {q.answer.trim() || q.description.trim()}
-                            </p>
-                          )}
+              {groupedQuestions ? (
+                <div className="space-y-6">
+                  {groupedQuestions.map((group) => {
+                    const groupAnswered = group.items.filter(
+                      (q) => q.answered
+                    ).length;
+                    return (
+                      <section key={group.key} className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200/80 dark:border-slate-800/80">
+                          <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-2 min-w-0">
+                            <Layers className="w-4 h-4 text-slate-400 shrink-0" />
+                            <span className="truncate">{group.label}</span>
+                          </h2>
+                          <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                            {groupAnswered}/{group.items.length} answered
+                          </span>
                         </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span
-                          className={`hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-medium border ${
-                            q.answered
-                              ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/70 text-emerald-700 dark:text-emerald-300'
-                              : 'bg-slate-50 dark:bg-[#0B0D12] border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
-                          }`}
-                        >
-                          {q.answered ? 'Answered' : 'Unanswered'}
-                        </span>
-                        <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-slate-700 dark:group-hover:text-slate-200 transition-colors" />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+                        <div className="space-y-2.5">
+                          {group.items.map(renderWorkspaceQuestionRow)}
+                        </div>
+                      </section>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {filteredQuestions.map(renderWorkspaceQuestionRow)}
+                </div>
+              )}
             </div>
           )}
         </>
@@ -577,9 +856,9 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400 tabular-nums">
-              {questions.length}{' '}
-              {questions.length === 1 ? 'Question' : 'Questions'} · Drag or
-              click any card to edit
+              {filteredQuestions.length}{' '}
+              {filteredQuestions.length === 1 ? 'Question' : 'Questions'} · Drag
+              or click any card to edit
             </p>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -617,6 +896,8 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
               </button>
             </div>
           </div>
+
+          {questions.length > 0 && renderCategoryFilterBar()}
 
           {importError && (
             <div className="px-4 py-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs font-medium text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2">
@@ -683,87 +964,29 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
                 <span>Add Question</span>
               </button>
             </div>
+          ) : groupedQuestions ? (
+            <div className="space-y-6">
+              {groupedQuestions.map((group) => (
+                <section key={group.key} className="space-y-3">
+                  <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200/80 dark:border-slate-800/80">
+                    <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-2 min-w-0">
+                      <Layers className="w-4 h-4 text-slate-400 shrink-0" />
+                      <span className="truncate">{group.label}</span>
+                    </h2>
+                    <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                      {group.items.length}{' '}
+                      {group.items.length === 1 ? 'question' : 'questions'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {group.items.map(renderEditorQuestionCard)}
+                  </div>
+                </section>
+              ))}
+            </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {questions.map((q) => {
-                const isDragging = draggedQuestionId === q.id;
-                const showDropBefore =
-                  dropTarget?.id === q.id && dropTarget.position === 'above';
-                const showDropAfter =
-                  dropTarget?.id === q.id && dropTarget.position === 'below';
-
-                return (
-                  <div
-                    key={q.id}
-                    draggable
-                    onDragStart={(e) => handleDragStart(e, q.id)}
-                    onDragOver={(e) => handleDragOver(e, q.id, 'horizontal')}
-                    onDrop={(e) => handleDrop(e, q.id, 'horizontal')}
-                    onDragEnd={handleDragEnd}
-                    onClick={() => setEditorModalQuestionId(q.id)}
-                    className={`rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600 p-5 shadow-xs transition-colors flex flex-col justify-between gap-4 cursor-pointer group ${
-                      isDragging ? 'opacity-45' : ''
-                    } ${
-                      showDropBefore
-                        ? 'ring-2 ring-slate-900/40 dark:ring-slate-100/40'
-                        : ''
-                    } ${
-                      showDropAfter
-                        ? 'ring-2 ring-slate-900/40 dark:ring-slate-100/40'
-                        : ''
-                    }`}
-                  >
-                    <div className="space-y-2.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-start gap-2 min-w-0">
-                          <span
-                            aria-hidden="true"
-                            title="Drag to reorder"
-                            onClick={(e) => e.stopPropagation()}
-                            className="mt-0.5 text-slate-300 dark:text-slate-600 hover:text-slate-500 dark:hover:text-slate-400 cursor-grab active:cursor-grabbing shrink-0"
-                          >
-                            <GripVertical className="w-4 h-4" />
-                          </span>
-                          <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 line-clamp-2 break-words">
-                            {q.title}
-                          </h3>
-                        </div>
-
-                        <span className="p-1.5 rounded-lg text-slate-400 group-hover:text-slate-700 dark:group-hover:text-slate-200 group-hover:bg-slate-100 dark:group-hover:bg-slate-800 shrink-0 transition-colors">
-                          <Pencil className="w-3.5 h-3.5" />
-                        </span>
-                      </div>
-
-                      {q.description.trim() && (
-                        <p className="text-xs text-amber-800/90 dark:text-amber-300/80 bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-800/40 rounded-lg px-2.5 py-1.5 line-clamp-2">
-                          {q.description}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-xs">
-                      <span
-                        className={`inline-flex items-center gap-1 font-medium ${
-                          q.answered
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-slate-500 dark:text-slate-400'
-                        }`}
-                      >
-                        {q.answered ? (
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                        ) : (
-                          <Circle className="w-3.5 h-3.5" />
-                        )}
-                        <span>{q.answered ? 'Answered' : 'Unanswered'}</span>
-                      </span>
-
-                      <span className="text-slate-400 dark:text-slate-500">
-                        {q.answer.trim() ? 'Has answer' : 'No answer yet'}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
+              {filteredQuestions.map(renderEditorQuestionCard)}
             </div>
           )}
         </div>
@@ -772,6 +995,7 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
       {/* Editor Modal */}
       <QuestionEditorModal
         question={activeEditorQuestion}
+        existingCategories={categories}
         onClose={() => setEditorModalQuestionId(null)}
         onUpdateQuestion={updateQuestion}
         onDeleteQuestion={handleDeleteQuestion}
@@ -796,6 +1020,25 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
                 }
               : null
           )
+        }
+        onToggleCategory={(categoryLabel) =>
+          setImportPreview((prev) => {
+            if (!prev) return null;
+            const inCategory = prev.items.filter(
+              (item) => (item.category?.trim() || 'General') === categoryLabel
+            );
+            const allSelected =
+              inCategory.length > 0 && inCategory.every((item) => item.selected);
+            const nextSelected = !allSelected;
+            return {
+              ...prev,
+              items: prev.items.map((item) =>
+                (item.category?.trim() || 'General') === categoryLabel
+                  ? { ...item, selected: nextSelected }
+                  : item
+              ),
+            };
+          })
         }
         onToggleAll={(selected) =>
           setImportPreview((prev) =>

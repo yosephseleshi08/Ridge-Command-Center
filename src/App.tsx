@@ -408,9 +408,10 @@ function AppContent() {
 
     for (const item of vaultData.questions) {
       const inTitle = item.title.toLowerCase().includes(q);
+      const inCat = (item.category || '').toLowerCase().includes(q);
       const inAns = item.answer.toLowerCase().includes(q);
       const inDesc = item.description.toLowerCase().includes(q);
-      if (inTitle || inAns || inDesc) {
+      if (inTitle || inCat || inAns || inDesc) {
         hits.push({
           id: `q-${item.id}`,
           section: 'questions',
@@ -420,9 +421,11 @@ function AppContent() {
             ? item.answer
             : inDesc
               ? item.description
-              : item.answered
-                ? 'Answered'
-                : 'Unanswered',
+              : item.category
+                ? item.category
+                : item.answered
+                  ? 'Answered'
+                  : 'Unanswered',
           targetId: item.id,
         });
       }

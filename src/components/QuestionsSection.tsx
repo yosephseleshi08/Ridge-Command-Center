@@ -1,9 +1,16 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
-  Circle,
+  ChevronLeft,
   ChevronRight,
+  Circle,
   ClipboardCheck,
   Eye,
   FileCode2,
@@ -79,6 +86,12 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
     id: string;
     position: 'above' | 'below';
   } | null>(null);
+
+  // Scroll restoration when entering/exiting a focused question in Workspace
+  const savedScrollYRef = useRef<number | null>(null);
+  const lastFocusedQuestionIdRef = useRef<string | null>(null);
+  const shouldRestoreScrollRef = useRef(false);
+  const questionRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const categories = useMemo(() => {
     const seen = new Set<string>();
@@ -200,6 +213,80 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
     }));
   }, [categories.length, filteredQuestions, questions, selectedCategory]);
 
+  const orderedWorkspaceQuestions = useMemo(
+    () =>
+      groupedQuestions
+        ? groupedQuestions.flatMap((g) => g.items)
+        : filteredQuestions,
+    [groupedQuestions, filteredQuestions]
+  );
+
+  const activeWorkspaceIndex = useMemo(
+    () =>
+      activeWorkspaceQuestion
+        ? orderedWorkspaceQuestions.findIndex(
+            (q) => q.id === activeWorkspaceQuestion.id
+          )
+        : -1,
+    [orderedWorkspaceQuestions, activeWorkspaceQuestion]
+  );
+
+  const prevWorkspaceQuestion =
+    activeWorkspaceIndex > 0
+      ? orderedWorkspaceQuestions[activeWorkspaceIndex - 1]
+      : null;
+  const nextWorkspaceQuestion =
+    activeWorkspaceIndex >= 0 &&
+    activeWorkspaceIndex < orderedWorkspaceQuestions.length - 1
+      ? orderedWorkspaceQuestions[activeWorkspaceIndex + 1]
+      : null;
+
+  const openWorkspaceQuestion = (id: string) => {
+    savedScrollYRef.current = window.scrollY;
+    lastFocusedQuestionIdRef.current = id;
+    shouldRestoreScrollRef.current = false;
+    setWorkspaceQuestionId(id);
+  };
+
+  const navigateWorkspaceQuestion = (id: string) => {
+    // User stepped to another question directly; returning to list should reveal that question
+    savedScrollYRef.current = null;
+    lastFocusedQuestionIdRef.current = id;
+    shouldRestoreScrollRef.current = false;
+    setWorkspaceQuestionId(id);
+  };
+
+  const closeWorkspaceQuestion = () => {
+    shouldRestoreScrollRef.current = true;
+    setWorkspaceQuestionId(null);
+  };
+
+  useLayoutEffect(() => {
+    if (subPage !== 'workspace') return;
+
+    if (workspaceQuestionId) {
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      return;
+    }
+
+    if (shouldRestoreScrollRef.current) {
+      shouldRestoreScrollRef.current = false;
+      if (savedScrollYRef.current !== null) {
+        window.scrollTo({
+          top: savedScrollYRef.current,
+          behavior: 'instant' as ScrollBehavior,
+        });
+        savedScrollYRef.current = null;
+      } else if (lastFocusedQuestionIdRef.current) {
+        const rowEl = questionRowRefs.current[lastFocusedQuestionIdRef.current];
+        rowEl?.scrollIntoView({
+          block: 'center',
+          behavior: 'instant' as ScrollBehavior,
+        });
+      }
+    }
+  }, [workspaceQuestionId, subPage]);
+
   const handleCreateQuestion = (e: React.FormEvent) => {
     e.preventDefault();
     const title = newTitle.trim();
@@ -233,9 +320,18 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
     patch: Partial<QuestionItem>,
     immediate: boolean
   ) => {
-    const next = questions.map((q) =>
-      q.id === id ? { ...q, ...patch, updatedAt: Date.now() } : q
-    );
+    const next = questions.map((q) => {
+      if (q.id !== id) return q;
+      const merged: QuestionItem = {
+        ...q,
+        ...patch,
+        updatedAt: Date.now(),
+      };
+      if (patch.answer !== undefined && patch.answered === undefined) {
+        merged.answered = patch.answer.trim().length > 0;
+      }
+      return merged;
+    });
     onSaveQuestions(next, immediate);
   };
 
@@ -384,7 +480,10 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
     setDropTarget(null);
   };
 
-  const answeredCount = filteredQuestions.filter((q) => q.answered).length;
+  const isQuestionAnswered = (q: QuestionItem) =>
+    q.answered || q.answer.trim().length > 0;
+
+  const answeredCount = filteredQuestions.filter(isQuestionAnswered).length;
 
   const renderCategoryFilterBar = () => {
     if (categories.length === 0) return null;
@@ -456,6 +555,9 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
     return (
       <div
         key={q.id}
+        ref={(el) => {
+          questionRowRefs.current[q.id] = el;
+        }}
         role="button"
         tabIndex={0}
         draggable
@@ -463,11 +565,11 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
         onDragOver={(e) => handleDragOver(e, q.id, 'vertical')}
         onDrop={(e) => handleDrop(e, q.id, 'vertical')}
         onDragEnd={handleDragEnd}
-        onClick={() => setWorkspaceQuestionId(q.id)}
+        onClick={() => openWorkspaceQuestion(q.id)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            setWorkspaceQuestionId(q.id);
+            openWorkspaceQuestion(q.id);
           }
         }}
         className={`rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600 p-4 shadow-xs transition-colors flex items-center justify-between gap-3 cursor-pointer group ${
@@ -492,34 +594,47 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
             <GripVertical className="w-4 h-4" />
           </span>
 
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              updateQuestion(q.id, { answered: !q.answered }, true);
-            }}
-            aria-label={
-              q.answered
-                ? `Mark "${q.title}" as unanswered`
-                : `Mark "${q.title}" as answered`
-            }
-            className={`shrink-0 transition-colors ${
-              q.answered
-                ? 'text-emerald-600 dark:text-emerald-400'
-                : 'text-slate-300 dark:text-slate-600 hover:text-slate-500 dark:hover:text-slate-400'
-            }`}
-          >
-            {q.answered ? (
-              <CheckCircle2 className="w-5 h-5" />
-            ) : (
-              <Circle className="w-5 h-5" />
-            )}
-          </button>
+          {(() => {
+            const answered = isQuestionAnswered(q);
+            const hasSavedText = q.answer.trim().length > 0;
+            return (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!hasSavedText) {
+                    updateQuestion(q.id, { answered: !q.answered }, true);
+                  }
+                }}
+                title={
+                  hasSavedText
+                    ? 'Answered automatically from your saved answer'
+                    : undefined
+                }
+                aria-label={
+                  answered
+                    ? `Question "${q.title}" is answered`
+                    : `Mark "${q.title}" as answered`
+                }
+                className={`shrink-0 transition-colors ${
+                  answered
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-slate-300 dark:text-slate-600 hover:text-slate-500 dark:hover:text-slate-400'
+                }`}
+              >
+                {answered ? (
+                  <CheckCircle2 className="w-5 h-5" />
+                ) : (
+                  <Circle className="w-5 h-5" />
+                )}
+              </button>
+            );
+          })()}
 
           <div className="min-w-0 flex-1">
             <p
               className={`text-sm sm:text-base font-medium truncate ${
-                q.answered
+                isQuestionAnswered(q)
                   ? 'text-slate-500 dark:text-slate-400'
                   : 'text-slate-900 dark:text-slate-100'
               }`}
@@ -537,12 +652,12 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
         <div className="flex items-center gap-2 shrink-0">
           <span
             className={`hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-medium border ${
-              q.answered
+              isQuestionAnswered(q)
                 ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/70 text-emerald-700 dark:text-emerald-300'
                 : 'bg-slate-50 dark:bg-[#0B0D12] border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
             }`}
           >
-            {q.answered ? 'Answered' : 'Unanswered'}
+            {isQuestionAnswered(q) ? 'Answered' : 'Unanswered'}
           </span>
           <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-slate-700 dark:group-hover:text-slate-200 transition-colors" />
         </div>
@@ -617,17 +732,17 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
         <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-xs">
           <span
             className={`inline-flex items-center gap-1 font-medium ${
-              q.answered
+              isQuestionAnswered(q)
                 ? 'text-emerald-600 dark:text-emerald-400'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            {q.answered ? (
+            {isQuestionAnswered(q) ? (
               <CheckCircle2 className="w-3.5 h-3.5" />
             ) : (
               <Circle className="w-3.5 h-3.5" />
             )}
-            <span>{q.answered ? 'Answered' : 'Unanswered'}</span>
+            <span>{isQuestionAnswered(q) ? 'Answered' : 'Unanswered'}</span>
           </span>
 
           <span className="text-slate-400 dark:text-slate-500">
@@ -717,41 +832,86 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
             /* Focused View of a Single Question */
             <div className="bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 rounded-xl shadow-xs p-5 sm:p-6 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setWorkspaceQuestionId(null)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>All Questions</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={closeWorkspaceQuestion}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>All Questions</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateQuestion(
-                      activeWorkspaceQuestion.id,
-                      { answered: !activeWorkspaceQuestion.answered },
-                      true
-                    )
-                  }
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
-                    activeWorkspaceQuestion.answered
-                      ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/70 text-emerald-700 dark:text-emerald-300'
-                      : 'bg-slate-50 dark:bg-[#0B0D12] border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {activeWorkspaceQuestion.answered ? (
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                  ) : (
-                    <Circle className="w-3.5 h-3.5" />
+                  {orderedWorkspaceQuestions.length > 1 && (
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={!prevWorkspaceQuestion}
+                        onClick={() =>
+                          prevWorkspaceQuestion &&
+                          navigateWorkspaceQuestion(prevWorkspaceQuestion.id)
+                        }
+                        aria-label="Previous question"
+                        title="Previous question"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">Prev</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!nextWorkspaceQuestion}
+                        onClick={() =>
+                          nextWorkspaceQuestion &&
+                          navigateWorkspaceQuestion(nextWorkspaceQuestion.id)
+                        }
+                        aria-label="Next question"
+                        title="Next question"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+                      >
+                        <span className="hidden sm:inline">Next</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   )}
-                  <span>
-                    {activeWorkspaceQuestion.answered
-                      ? 'Answered'
-                      : 'Unanswered'}
-                  </span>
-                </button>
+                </div>
+
+                {(() => {
+                  const answered = isQuestionAnswered(activeWorkspaceQuestion);
+                  const hasSavedText =
+                    activeWorkspaceQuestion.answer.trim().length > 0;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!hasSavedText) {
+                          updateQuestion(
+                            activeWorkspaceQuestion.id,
+                            { answered: !activeWorkspaceQuestion.answered },
+                            true
+                          );
+                        }
+                      }}
+                      title={
+                        hasSavedText
+                          ? 'Marked answered automatically from your answer'
+                          : undefined
+                      }
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
+                        answered
+                          ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/70 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-slate-50 dark:bg-[#0B0D12] border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {answered ? (
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      ) : (
+                        <Circle className="w-3.5 h-3.5" />
+                      )}
+                      <span>{answered ? 'Answered' : 'Unanswered'}</span>
+                    </button>
+                  );
+                })()}
               </div>
 
               <div className="space-y-1.5">
@@ -948,9 +1108,8 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
               {groupedQuestions ? (
                 <div className="space-y-6">
                   {groupedQuestions.map((group) => {
-                    const groupAnswered = group.items.filter(
-                      (q) => q.answered
-                    ).length;
+                    const groupAnswered =
+                      group.items.filter(isQuestionAnswered).length;
                     return (
                       <section key={group.key} className="space-y-2.5">
                         <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200/80 dark:border-slate-800/80">

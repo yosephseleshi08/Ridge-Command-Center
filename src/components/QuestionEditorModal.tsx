@@ -119,28 +119,43 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
             </label>
 
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateQuestion(
-                    question.id,
-                    { answered: !question.answered },
-                    true
-                  )
-                }
-                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
-                  question.answered
-                    ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/70 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-slate-50 dark:bg-[#0B0D12] border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                {question.answered ? (
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                ) : (
-                  <Circle className="w-3.5 h-3.5" />
-                )}
-                <span>{question.answered ? 'Answered' : 'Unanswered'}</span>
-              </button>
+              {(() => {
+                const hasSavedText = question.answer.trim().length > 0;
+                const effectiveAnswered = question.answered || hasSavedText;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!hasSavedText) {
+                        onUpdateQuestion(
+                          question.id,
+                          { answered: !question.answered },
+                          true
+                        );
+                      }
+                    }}
+                    title={
+                      hasSavedText
+                        ? 'Marked answered automatically from your answer'
+                        : undefined
+                    }
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
+                      effectiveAnswered
+                        ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/70 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-slate-50 dark:bg-[#0B0D12] border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {effectiveAnswered ? (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <Circle className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {effectiveAnswered ? 'Answered' : 'Unanswered'}
+                    </span>
+                  </button>
+                );
+              })()}
 
               <button
                 type="button"

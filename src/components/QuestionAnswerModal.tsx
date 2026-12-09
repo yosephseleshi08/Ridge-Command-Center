@@ -60,13 +60,26 @@ export const QuestionAnswerModal: React.FC<QuestionAnswerModalProps> = ({
     if (!question) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (draftAnswer !== question.answer) {
-          onSaveAnswer(question.id, { answer: draftAnswer }, true);
+        const hasAnswer = draftAnswer.trim().length > 0;
+        if (
+          draftAnswer !== question.answer ||
+          (hasAnswer && !question.answered)
+        ) {
+          onSaveAnswer(
+            question.id,
+            { answer: draftAnswer, answered: hasAnswer },
+            true
+          );
         }
         onClose();
       } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
         e.preventDefault();
-        onSaveAnswer(question.id, { answer: draftAnswer }, true);
+        const hasAnswer = draftAnswer.trim().length > 0;
+        onSaveAnswer(
+          question.id,
+          { answer: draftAnswer, answered: hasAnswer },
+          true
+        );
         onClose();
       }
     };
@@ -76,9 +89,19 @@ export const QuestionAnswerModal: React.FC<QuestionAnswerModalProps> = ({
 
   if (!question) return null;
 
+  const hasDraftAnswer = draftAnswer.trim().length > 0;
+  const effectiveAnswered = question.answered || hasDraftAnswer;
+
   const commitAndClose = () => {
-    if (draftAnswer !== question.answer) {
-      onSaveAnswer(question.id, { answer: draftAnswer }, true);
+    if (
+      draftAnswer !== question.answer ||
+      (hasDraftAnswer && !question.answered)
+    ) {
+      onSaveAnswer(
+        question.id,
+        { answer: draftAnswer, answered: hasDraftAnswer },
+        true
+      );
     }
     onClose();
   };
@@ -193,25 +216,32 @@ export const QuestionAnswerModal: React.FC<QuestionAnswerModalProps> = ({
 
             <button
               type="button"
-              onClick={() =>
-                onSaveAnswer(
-                  question.id,
-                  { answered: !question.answered },
-                  true
-                )
+              onClick={() => {
+                if (!hasDraftAnswer) {
+                  onSaveAnswer(
+                    question.id,
+                    { answered: !question.answered },
+                    true
+                  );
+                }
+              }}
+              title={
+                hasDraftAnswer
+                  ? 'Marked answered automatically from your answer'
+                  : undefined
               }
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
-                question.answered
+                effectiveAnswered
                   ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/70 text-emerald-700 dark:text-emerald-300'
                   : 'bg-slate-50 dark:bg-[#0B0D12] border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
-              {question.answered ? (
+              {effectiveAnswered ? (
                 <CheckCircle2 className="w-3.5 h-3.5" />
               ) : (
                 <Circle className="w-3.5 h-3.5" />
               )}
-              <span>{question.answered ? 'Answered' : 'Unanswered'}</span>
+              <span>{effectiveAnswered ? 'Answered' : 'Unanswered'}</span>
             </button>
 
             <button

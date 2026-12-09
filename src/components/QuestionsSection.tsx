@@ -5,10 +5,14 @@ import {
   Circle,
   ChevronRight,
   ClipboardCheck,
+  Eye,
+  FileCode2,
   FileUp,
   GripVertical,
   HelpCircle,
   Layers,
+  Maximize2,
+  PenLine,
   Pencil,
   Plus,
   Settings,
@@ -19,7 +23,9 @@ import {
   readMarkdownFile,
   type ParsedQuestionDraft,
 } from '../services/markdownImport';
+import { MarkdownContent } from './MarkdownContent';
 import { MarkdownImportModal } from './MarkdownImportModal';
+import { QuestionAnswerModal } from './QuestionAnswerModal';
 import { QuestionEditorModal } from './QuestionEditorModal';
 
 interface QuestionsSectionProps {
@@ -45,6 +51,12 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
   const [editorModalQuestionId, setEditorModalQuestionId] = useState<
     string | null
   >(null);
+  const [answerModalQuestionId, setAnswerModalQuestionId] = useState<
+    string | null
+  >(null);
+  const [answerViewMode, setAnswerViewMode] = useState<'preview' | 'edit'>(
+    'preview'
+  );
   const [selectedCategory, setSelectedCategory] =
     useState<string>(ALL_CATEGORIES);
 
@@ -126,6 +138,19 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
     }
   }, [questions, editorModalQuestionId]);
 
+  useEffect(() => {
+    setAnswerViewMode('preview');
+  }, [workspaceQuestionId]);
+
+  useEffect(() => {
+    if (
+      answerModalQuestionId &&
+      !questions.some((q) => q.id === answerModalQuestionId)
+    ) {
+      setAnswerModalQuestionId(null);
+    }
+  }, [questions, answerModalQuestionId]);
+
   const activeWorkspaceQuestion = useMemo(
     () => questions.find((q) => q.id === workspaceQuestionId) ?? null,
     [questions, workspaceQuestionId]
@@ -134,6 +159,11 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
   const activeEditorQuestion = useMemo(
     () => questions.find((q) => q.id === editorModalQuestionId) ?? null,
     [questions, editorModalQuestionId]
+  );
+
+  const activeAnswerModalQuestion = useMemo(
+    () => questions.find((q) => q.id === answerModalQuestionId) ?? null,
+    [questions, answerModalQuestionId]
   );
 
   const filteredQuestions = useMemo(() => {
@@ -767,30 +797,130 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
 
               {/* Green Answer Box (second) */}
               {activeWorkspaceQuestion.showAnswer && (
-                <div className="rounded-xl p-4 bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200/90 dark:border-emerald-800/60 space-y-2">
-                  <label
-                    htmlFor={`workspace-answer-${activeWorkspaceQuestion.id}`}
-                    className="block text-xs font-semibold tracking-wide text-emerald-800 dark:text-emerald-300"
-                  >
-                    My Answer
-                  </label>
-                  <textarea
-                    id={`workspace-answer-${activeWorkspaceQuestion.id}`}
-                    value={activeWorkspaceQuestion.answer}
-                    onChange={(e) =>
-                      updateQuestion(
-                        activeWorkspaceQuestion.id,
-                        { answer: e.target.value },
-                        false
-                      )
-                    }
-                    onBlur={() =>
-                      updateQuestion(activeWorkspaceQuestion.id, {}, true)
-                    }
-                    rows={5}
-                    placeholder="Write your answer or findings here..."
-                    className="w-full px-3.5 py-2.5 rounded-lg text-sm bg-white/90 dark:bg-[#0B0D12]/85 border border-emerald-200 dark:border-emerald-900/60 text-slate-900 dark:text-slate-100 placeholder:text-emerald-700/40 dark:placeholder:text-emerald-300/35 focus:outline-none focus:border-emerald-500 resize-y"
-                  />
+                <div className="rounded-xl p-4 bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200/90 dark:border-emerald-800/60 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-semibold tracking-wide text-emerald-800 dark:text-emerald-300">
+                        My Answer
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700/80 dark:text-emerald-300/75">
+                        <FileCode2 className="w-3 h-3" />
+                        <span>Markdown &amp; Text</span>
+                      </span>
+                    </div>
+
+                    {activeWorkspaceQuestion.answer.trim() && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div
+                          role="group"
+                          aria-label="Answer display mode"
+                          className="inline-flex items-center p-0.5 rounded-lg bg-white/85 dark:bg-[#0B0D12]/80 border border-emerald-200 dark:border-emerald-800/70"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setAnswerViewMode('preview')}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                              answerViewMode === 'preview'
+                                ? 'bg-emerald-700 dark:bg-emerald-600 text-white shadow-xs'
+                                : 'text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/70 dark:hover:bg-emerald-900/40'
+                            }`}
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Preview</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setAnswerViewMode('edit')}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                              answerViewMode === 'edit'
+                                ? 'bg-emerald-700 dark:bg-emerald-600 text-white shadow-xs'
+                                : 'text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/70 dark:hover:bg-emerald-900/40'
+                            }`}
+                          >
+                            <PenLine className="w-3.5 h-3.5" />
+                            <span>Edit MD</span>
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAnswerModalQuestionId(activeWorkspaceQuestion.id)
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors"
+                        >
+                          <Maximize2 className="w-3.5 h-3.5" />
+                          <span>Full Box</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {activeWorkspaceQuestion.answer.trim() ? (
+                    answerViewMode === 'edit' ? (
+                      <div className="space-y-2">
+                        <textarea
+                          id={`workspace-answer-${activeWorkspaceQuestion.id}`}
+                          aria-label="Edit Markdown or plain text answer"
+                          value={activeWorkspaceQuestion.answer}
+                          onChange={(e) =>
+                            updateQuestion(
+                              activeWorkspaceQuestion.id,
+                              { answer: e.target.value },
+                              false
+                            )
+                          }
+                          onBlur={() =>
+                            updateQuestion(activeWorkspaceQuestion.id, {}, true)
+                          }
+                          rows={12}
+                          placeholder="Paste or edit Markdown (.md) or plain text here..."
+                          className="w-full px-3.5 py-3 rounded-lg text-sm font-mono leading-relaxed bg-white/95 dark:bg-[#0B0D12]/90 border border-emerald-200 dark:border-emerald-900/60 text-slate-900 dark:text-slate-100 placeholder:text-emerald-700/40 dark:placeholder:text-emerald-300/35 focus:outline-none focus:border-emerald-500 resize-y"
+                        />
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateQuestion(
+                                activeWorkspaceQuestion.id,
+                                {},
+                                true
+                              );
+                              setAnswerViewMode('preview');
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Save &amp; Preview</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="rounded-lg bg-white/95 dark:bg-[#0B0D12]/90 border border-emerald-200/90 dark:border-emerald-900/60 p-4 sm:p-5">
+                        <MarkdownContent
+                          content={activeWorkspaceQuestion.answer}
+                        />
+                      </div>
+                    )
+                  ) : (
+                    <div className="rounded-lg border border-dashed border-emerald-300/90 dark:border-emerald-800/70 bg-white/75 dark:bg-[#0B0D12]/60 p-6 text-center space-y-3">
+                      <p className="text-xs sm:text-sm text-emerald-900/75 dark:text-emerald-200/75">
+                        No answer written yet. Open the full answer workspace to
+                        write or paste Markdown (.md) or plain text.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAnswerModalQuestionId(activeWorkspaceQuestion.id)
+                        }
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors shadow-xs"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Add Answer</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -996,9 +1126,22 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
       <QuestionEditorModal
         question={activeEditorQuestion}
         existingCategories={categories}
+        disableEscape={Boolean(answerModalQuestionId)}
+        onOpenFullAnswer={
+          activeEditorQuestion
+            ? () => setAnswerModalQuestionId(activeEditorQuestion.id)
+            : undefined
+        }
         onClose={() => setEditorModalQuestionId(null)}
         onUpdateQuestion={updateQuestion}
         onDeleteQuestion={handleDeleteQuestion}
+      />
+
+      {/* Full Answer Markdown / Text Modal */}
+      <QuestionAnswerModal
+        question={activeAnswerModalQuestion}
+        onClose={() => setAnswerModalQuestionId(null)}
+        onSaveAnswer={updateQuestion}
       />
 
       {/* Markdown Import Preview Modal */}

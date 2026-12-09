@@ -3,14 +3,20 @@ import {
   Check,
   CheckCircle2,
   Circle,
+  Eye,
+  Maximize2,
+  PenLine,
   Trash2,
   X,
 } from 'lucide-react';
 import type { QuestionItem } from '../types/vault';
+import { MarkdownContent } from './MarkdownContent';
 
 interface QuestionEditorModalProps {
   question: QuestionItem | null;
   existingCategories?: string[];
+  disableEscape?: boolean;
+  onOpenFullAnswer?: () => void;
   onClose: () => void;
   onUpdateQuestion: (
     id: string,
@@ -23,18 +29,22 @@ interface QuestionEditorModalProps {
 export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
   question,
   existingCategories = [],
+  disableEscape = false,
+  onOpenFullAnswer,
   onClose,
   onUpdateQuestion,
   onDeleteQuestion,
 }) => {
   const [draftTitle, setDraftTitle] = useState('');
   const [draftCategory, setDraftCategory] = useState('');
+  const [answerMode, setAnswerMode] = useState<'edit' | 'preview'>('edit');
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
     if (question) {
       setDraftTitle(question.title);
       setDraftCategory(question.category ?? '');
+      setAnswerMode('edit');
       setConfirmDelete(false);
     }
   }, [question?.id]);
@@ -47,7 +57,7 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
   }, [question?.title, question?.category, question]);
 
   useEffect(() => {
-    if (!question) return;
+    if (!question || disableEscape) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
@@ -55,7 +65,7 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [question, onClose]);
+  }, [question, disableEscape, onClose]);
 
   if (!question) return null;
 
@@ -303,28 +313,89 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
 
           {/* Green Answer Box */}
           {question.showAnswer && (
-            <div className="rounded-xl p-3.5 bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200/90 dark:border-emerald-800/60 space-y-1.5">
-              <label
-                htmlFor={`modal-answer-${question.id}`}
-                className="block text-xs font-semibold tracking-wide text-emerald-800 dark:text-emerald-300"
-              >
-                My Answer
-              </label>
-              <textarea
-                id={`modal-answer-${question.id}`}
-                value={question.answer}
-                onChange={(e) =>
-                  onUpdateQuestion(
-                    question.id,
-                    { answer: e.target.value },
-                    false
-                  )
-                }
-                onBlur={() => onUpdateQuestion(question.id, {}, true)}
-                rows={4}
-                placeholder="Write your answer or findings here..."
-                className="w-full px-3 py-2 rounded-lg text-sm bg-white/85 dark:bg-[#0B0D12]/80 border border-emerald-200 dark:border-emerald-900/60 text-slate-900 dark:text-slate-100 placeholder:text-emerald-700/40 dark:placeholder:text-emerald-300/35 focus:outline-none focus:border-emerald-500 resize-y"
-              />
+            <div className="rounded-xl p-3.5 bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200/90 dark:border-emerald-800/60 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label
+                  htmlFor={`modal-answer-${question.id}`}
+                  className="block text-xs font-semibold tracking-wide text-emerald-800 dark:text-emerald-300"
+                >
+                  My Answer (Markdown / Text)
+                </label>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div
+                    role="group"
+                    aria-label="Modal answer mode"
+                    className="inline-flex items-center p-0.5 rounded-md bg-white/85 dark:bg-[#0B0D12]/80 border border-emerald-200 dark:border-emerald-800/70"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setAnswerMode('edit')}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
+                        answerMode === 'edit'
+                          ? 'bg-emerald-700 dark:bg-emerald-600 text-white'
+                          : 'text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/70 dark:hover:bg-emerald-900/40'
+                      }`}
+                    >
+                      <PenLine className="w-3 h-3" />
+                      <span>Edit MD</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAnswerMode('preview')}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
+                        answerMode === 'preview'
+                          ? 'bg-emerald-700 dark:bg-emerald-600 text-white'
+                          : 'text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/70 dark:hover:bg-emerald-900/40'
+                      }`}
+                    >
+                      <Eye className="w-3 h-3" />
+                      <span>Preview</span>
+                    </button>
+                  </div>
+
+                  {onOpenFullAnswer && (
+                    <button
+                      type="button"
+                      onClick={onOpenFullAnswer}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-emerald-700 hover:bg-emerald-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white transition-colors"
+                    >
+                      <Maximize2 className="w-3 h-3" />
+                      <span>
+                        {question.answer.trim() ? 'Full Box' : 'Add Answer'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {answerMode === 'preview' ? (
+                <div className="rounded-lg bg-white/90 dark:bg-[#0B0D12]/85 border border-emerald-200 dark:border-emerald-900/60 p-3 min-h-[108px]">
+                  {question.answer.trim() ? (
+                    <MarkdownContent content={question.answer} />
+                  ) : (
+                    <p className="text-xs text-slate-400 dark:text-slate-500 italic">
+                      No answer yet.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <textarea
+                  id={`modal-answer-${question.id}`}
+                  value={question.answer}
+                  onChange={(e) =>
+                    onUpdateQuestion(
+                      question.id,
+                      { answer: e.target.value },
+                      false
+                    )
+                  }
+                  onBlur={() => onUpdateQuestion(question.id, {}, true)}
+                  rows={6}
+                  placeholder="Write or paste Markdown (.md) or plain text findings here..."
+                  className="w-full px-3 py-2 rounded-lg text-sm font-mono bg-white/85 dark:bg-[#0B0D12]/80 border border-emerald-200 dark:border-emerald-900/60 text-slate-900 dark:text-slate-100 placeholder:text-emerald-700/40 dark:placeholder:text-emerald-300/35 focus:outline-none focus:border-emerald-500 resize-y"
+                />
+              )}
             </div>
           )}
         </div>

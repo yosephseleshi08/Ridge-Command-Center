@@ -4,12 +4,14 @@ import {
   CheckCircle2,
   Circle,
   Eye,
+  FileDown,
   Maximize2,
   PenLine,
   Trash2,
   X,
 } from 'lucide-react';
 import type { QuestionItem } from '../types/vault';
+import { downloadSingleQuestionMarkdown } from '../services/markdownExport';
 import { MarkdownContent } from './MarkdownContent';
 
 interface QuestionEditorModalProps {
@@ -156,6 +158,16 @@ export const QuestionEditorModal: React.FC<QuestionEditorModalProps> = ({
                   </button>
                 );
               })()}
+
+              <button
+                type="button"
+                onClick={() => downloadSingleQuestionMarkdown(question)}
+                title="Export this question as .md"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0B0D12] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+              >
+                <FileDown className="w-3.5 h-3.5" />
+                <span>Export .md</span>
+              </button>
 
               <button
                 type="button"

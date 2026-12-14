@@ -14,6 +14,7 @@ import {
   ClipboardCheck,
   Eye,
   FileCode2,
+  FileDown,
   FileUp,
   GripVertical,
   HelpCircle,
@@ -25,6 +26,7 @@ import {
   Settings,
 } from 'lucide-react';
 import type { QuestionItem } from '../types/vault';
+import { downloadSingleQuestionMarkdown } from '../services/markdownExport';
 import {
   parseMarkdownQuestions,
   readMarkdownFile,
@@ -34,6 +36,10 @@ import { MarkdownContent } from './MarkdownContent';
 import { MarkdownImportModal } from './MarkdownImportModal';
 import { QuestionAnswerModal } from './QuestionAnswerModal';
 import { QuestionEditorModal } from './QuestionEditorModal';
+import {
+  QuestionExportModal,
+  type QuestionExportInitialScope,
+} from './QuestionExportModal';
 
 interface QuestionsSectionProps {
   questions: QuestionItem[];
@@ -77,6 +83,8 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
     fileName: string;
     items: ParsedQuestionDraft[];
   } | null>(null);
+  const [exportModalScope, setExportModalScope] =
+    useState<QuestionExportInitialScope | null>(null);
 
   // HTML5 drag-and-drop state (used in Workspace list and Editor grid)
   const [draggedQuestionId, setDraggedQuestionId] = useState<string | null>(
@@ -876,42 +884,56 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
                   )}
                 </div>
 
-                {(() => {
-                  const answered = isQuestionAnswered(activeWorkspaceQuestion);
-                  const hasSavedText =
-                    activeWorkspaceQuestion.answer.trim().length > 0;
-                  return (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!hasSavedText) {
-                          updateQuestion(
-                            activeWorkspaceQuestion.id,
-                            { answered: !activeWorkspaceQuestion.answered },
-                            true
-                          );
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadSingleQuestionMarkdown(activeWorkspaceQuestion)
+                    }
+                    title="Export this question as a Markdown (.md) file"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B0D12] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+                  >
+                    <FileDown className="w-3.5 h-3.5" />
+                    <span>Export .md</span>
+                  </button>
+
+                  {(() => {
+                    const answered = isQuestionAnswered(activeWorkspaceQuestion);
+                    const hasSavedText =
+                      activeWorkspaceQuestion.answer.trim().length > 0;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!hasSavedText) {
+                            updateQuestion(
+                              activeWorkspaceQuestion.id,
+                              { answered: !activeWorkspaceQuestion.answered },
+                              true
+                            );
+                          }
+                        }}
+                        title={
+                          hasSavedText
+                            ? 'Marked answered automatically from your answer'
+                            : undefined
                         }
-                      }}
-                      title={
-                        hasSavedText
-                          ? 'Marked answered automatically from your answer'
-                          : undefined
-                      }
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
-                        answered
-                          ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/70 text-emerald-700 dark:text-emerald-300'
-                          : 'bg-slate-50 dark:bg-[#0B0D12] border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      {answered ? (
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                      ) : (
-                        <Circle className="w-3.5 h-3.5" />
-                      )}
-                      <span>{answered ? 'Answered' : 'Unanswered'}</span>
-                    </button>
-                  );
-                })()}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
+                          answered
+                            ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/70 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-slate-50 dark:bg-[#0B0D12] border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {answered ? (
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                        ) : (
+                          <Circle className="w-3.5 h-3.5" />
+                        )}
+                        <span>{answered ? 'Answered' : 'Unanswered'}</span>
+                      </button>
+                    );
+                  })()}
+                </div>
               </div>
 
               <div className="space-y-1.5">
@@ -1097,12 +1119,31 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
               {renderCategoryFilterBar()}
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                <span>
-                  {answeredCount} of {filteredQuestions.length} answered
-                </span>
-                {filteredQuestions.length > 1 && (
-                  <span>Drag questions to reorder</span>
-                )}
+                <div className="flex flex-wrap items-center gap-3">
+                  <span>
+                    {answeredCount} of {filteredQuestions.length} answered
+                  </span>
+                  {filteredQuestions.length > 1 && (
+                    <span className="text-slate-400 dark:text-slate-500">
+                      Drag questions to reorder
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExportModalScope(
+                      selectedCategory !== ALL_CATEGORIES
+                        ? { scope: 'phase', phaseKey: selectedCategory }
+                        : { scope: 'all' }
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131720] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  <span>Export .md</span>
+                </button>
               </div>
 
               {groupedQuestions ? (
@@ -1117,9 +1158,25 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
                             <Layers className="w-4 h-4 text-slate-400 shrink-0" />
                             <span className="truncate">{group.label}</span>
                           </h2>
-                          <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-                            {groupAnswered}/{group.items.length} answered
-                          </span>
+                          <div className="flex items-center gap-3 shrink-0">
+                            <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                              {groupAnswered}/{group.items.length} answered
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExportModalScope({
+                                  scope: 'phase',
+                                  phaseKey: group.key,
+                                })
+                              }
+                              title={`Export ${group.label} as Markdown`}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors whitespace-nowrap"
+                            >
+                              <FileDown className="w-3.5 h-3.5" />
+                              <span>Export .md</span>
+                            </button>
+                          </div>
                         </div>
                         <div className="space-y-2.5">
                           {group.items.map(renderWorkspaceQuestionRow)}
@@ -1174,6 +1231,23 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
                 <FileUp className="w-4 h-4" />
                 <span>Import .md</span>
               </label>
+
+              {questions.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExportModalScope(
+                      selectedCategory !== ALL_CATEGORIES
+                        ? { scope: 'phase', phaseKey: selectedCategory }
+                        : { scope: 'all' }
+                    )
+                  }
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131720] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <FileDown className="w-4 h-4" />
+                  <span>Export .md</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1262,10 +1336,26 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
                       <Layers className="w-4 h-4 text-slate-400 shrink-0" />
                       <span className="truncate">{group.label}</span>
                     </h2>
-                    <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-                      {group.items.length}{' '}
-                      {group.items.length === 1 ? 'question' : 'questions'}
-                    </span>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                        {group.items.length}{' '}
+                        {group.items.length === 1 ? 'question' : 'questions'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExportModalScope({
+                            scope: 'phase',
+                            phaseKey: group.key,
+                          })
+                        }
+                        title={`Export ${group.label} as Markdown`}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors whitespace-nowrap"
+                      >
+                        <FileDown className="w-3.5 h-3.5" />
+                        <span>Export .md</span>
+                      </button>
+                    </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                     {group.items.map(renderEditorQuestionCard)}
@@ -1354,6 +1444,16 @@ export const QuestionsSection: React.FC<QuestionsSectionProps> = ({
         }
         onConfirm={handleConfirmImport}
         onClose={() => setImportPreview(null)}
+      />
+
+      {/* Markdown Export Modal */}
+      <QuestionExportModal
+        isOpen={Boolean(exportModalScope)}
+        questions={questions}
+        categories={categories}
+        hasUncategorized={hasUncategorized}
+        initialScope={exportModalScope}
+        onClose={() => setExportModalScope(null)}
       />
     </div>
   );

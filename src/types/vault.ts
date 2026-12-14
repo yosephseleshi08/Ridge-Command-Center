@@ -1,6 +1,7 @@
 export type VaultSection =
   | 'checklist'
   | 'questions'
+  | 'prompts'
   | 'diary'
   | 'images'
   | 'thoughts';
@@ -107,9 +108,39 @@ export interface ThoughtItem {
   updatedAt: number;
 }
 
+export interface PromptColumn {
+  id: string;
+  title: string;
+  createdAt: number;
+}
+
+export interface KanbanPromptItem {
+  id: string;
+  columnId: string;
+  name: string;
+  body: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ListPromptItem {
+  id: string;
+  name: string;
+  body: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PromptVaultData {
+  columns: PromptColumn[];
+  kanbanPrompts: KanbanPromptItem[];
+  listPrompts: ListPromptItem[];
+}
+
 export interface VaultData {
   checklists: ChecklistCollection[];
   questions: QuestionItem[];
+  prompts: PromptVaultData;
   diaryEntries: DiaryEntryRecord[];
   diaryKeyMeta: DiaryKeyMetadata | null;
   images: VaultImageItem[];

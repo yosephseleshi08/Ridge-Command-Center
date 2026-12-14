@@ -20,6 +20,7 @@ import {
 export type VaultCollectionName =
   | 'checklists'
   | 'questions'
+  | 'prompts'
   | 'diaryEntries'
   | 'diaryKeyMeta'
   | 'images'

@@ -21,6 +21,7 @@ import {
   Search,
   Settings,
   Sun,
+  Terminal,
   X,
 } from 'lucide-react';
 import type {
@@ -30,6 +31,7 @@ import type {
   DecryptedDiaryPayload,
   DiaryEntryRecord,
   DiaryKeyMetadata,
+  PromptVaultData,
   QuestionItem,
   ThemeMode,
   ThoughtItem,
@@ -50,6 +52,10 @@ import { VaultAuthGate } from './components/VaultAuthGate';
 import { SettingsModal } from './components/SettingsModal';
 import { ChecklistSection } from './components/ChecklistSection';
 import { QuestionsSection } from './components/QuestionsSection';
+import {
+  PromptsSection,
+  type PromptFocusTarget,
+} from './components/PromptsSection';
 import { DiarySection } from './components/DiarySection';
 import { ImagesSection } from './components/ImagesSection';
 import { ThoughtsSection } from './components/ThoughtsSection';
@@ -106,6 +112,14 @@ class VaultErrorBoundary extends Component<
 const EMPTY_VAULT_DATA: VaultData = {
   checklists: [],
   questions: [],
+  prompts: {
+    columns: [
+      { id: 'col_first', title: 'First', createdAt: 1 },
+      { id: 'col_second', title: 'Second', createdAt: 2 },
+    ],
+    kanbanPrompts: [],
+    listPrompts: [],
+  },
   diaryEntries: [],
   diaryKeyMeta: null,
   images: [],
@@ -119,6 +133,7 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: 'checklist', label: 'Checklist', icon: CheckSquare },
   { id: 'questions', label: 'Questions', icon: HelpCircle },
+  { id: 'prompts', label: 'Prompts', icon: Terminal },
   { id: 'diary', label: 'Diary / Journey', icon: BookOpen },
   { id: 'images', label: 'Images', icon: ImageIcon },
   { id: 'thoughts', label: 'Thoughts', icon: Lightbulb },
@@ -131,6 +146,7 @@ interface SearchHit {
   title: string;
   snippet: string;
   targetId: string;
+  promptSubPage?: 'kanban' | 'list';
 }
 
 function AppContent() {
@@ -168,6 +184,8 @@ function AppContent() {
   const [focusedQuestionId, setFocusedQuestionId] = useState<string | null>(
     null
   );
+  const [focusedPromptTarget, setFocusedPromptTarget] =
+    useState<PromptFocusTarget | null>(null);
   const [focusedDiaryDate, setFocusedDiaryDate] = useState<string | null>(null);
   const [focusedImageId, setFocusedImageId] = useState<string | null>(null);
   const [focusedThoughtId, setFocusedThoughtId] = useState<string | null>(
@@ -281,6 +299,7 @@ function AppContent() {
       K extends
         | 'checklists'
         | 'questions'
+        | 'prompts'
         | 'diaryEntries'
         | 'diaryKeyMeta'
         | 'images'
@@ -331,6 +350,14 @@ function AppContent() {
           void persistCollection('questions', next);
         }, 350);
       }
+    },
+    [persistCollection]
+  );
+
+  const handleSavePrompts = useCallback(
+    (next: PromptVaultData) => {
+      setVaultData((prev) => ({ ...prev, prompts: next }));
+      void persistCollection('prompts', next);
     },
     [persistCollection]
   );
@@ -431,6 +458,40 @@ function AppContent() {
       }
     }
 
+    for (const kp of vaultData.prompts.kanbanPrompts) {
+      if (
+        kp.name.toLowerCase().includes(q) ||
+        kp.body.toLowerCase().includes(q)
+      ) {
+        hits.push({
+          id: `kp-${kp.id}`,
+          section: 'prompts',
+          sectionLabel: 'Prompts · Kanban',
+          title: kp.name,
+          snippet: kp.body,
+          targetId: kp.id,
+          promptSubPage: 'kanban',
+        });
+      }
+    }
+
+    for (const lp of vaultData.prompts.listPrompts) {
+      if (
+        lp.name.toLowerCase().includes(q) ||
+        lp.body.toLowerCase().includes(q)
+      ) {
+        hits.push({
+          id: `lp-${lp.id}`,
+          section: 'prompts',
+          sectionLabel: 'Prompts · List',
+          title: lp.name,
+          snippet: lp.body,
+          targetId: lp.id,
+          promptSubPage: 'list',
+        });
+      }
+    }
+
     if (diaryDek) {
       for (const entry of decryptedDiaryCache) {
         const inTitle = entry.title.toLowerCase().includes(q);
@@ -505,6 +566,12 @@ function AppContent() {
       setFocusedChecklistId(hit.targetId);
     } else if (hit.section === 'questions') {
       setFocusedQuestionId(hit.targetId);
+    } else if (hit.section === 'prompts' && hit.promptSubPage) {
+      setFocusedPromptTarget({
+        id: hit.targetId,
+        subPage: hit.promptSubPage,
+        nonce: Date.now(),
+      });
     } else if (hit.section === 'diary') {
       setFocusedDiaryDate(hit.targetId);
     } else if (hit.section === 'images') {
@@ -726,7 +793,7 @@ function AppContent() {
                       setSearchFocused(false);
                     }
                   }}
-                  placeholder="Search checklists, questions, diary, images, thoughts..."
+                  placeholder="Search checklists, questions, prompts, diary, images, thoughts..."
                   className="w-full pl-10 pr-9 py-2 rounded-lg text-sm bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-slate-400 dark:focus:border-slate-600"
                 />
                 {searchQuery && (
@@ -831,6 +898,14 @@ function AppContent() {
                     questions={vaultData.questions}
                     onSaveQuestions={handleSaveQuestions}
                     focusedQuestionId={focusedQuestionId}
+                  />
+                )}
+
+                {activeSection === 'prompts' && (
+                  <PromptsSection
+                    prompts={vaultData.prompts}
+                    onSavePrompts={handleSavePrompts}
+                    focusTarget={focusedPromptTarget}
                   />
                 )}
 

@@ -30,6 +30,14 @@ interface DiaryMediaRecord {
 const DEFAULT_VAULT_DATA: VaultData = {
   checklists: [],
   questions: [],
+  prompts: {
+    columns: [
+      { id: 'col_first', title: 'First', createdAt: 1 },
+      { id: 'col_second', title: 'Second', createdAt: 2 },
+    ],
+    kanbanPrompts: [],
+    listPrompts: [],
+  },
   diaryEntries: [],
   diaryKeyMeta: null,
   images: [],
@@ -296,9 +304,21 @@ export async function changeLocalVaultPassword(
 export async function fetchLocalVaultData(): Promise<VaultData> {
   await requireLocalAuth();
   const stored = await idbGet<Partial<VaultData>>(STORE_KV, KEY_VAULT);
+  const storedPrompts = stored?.prompts;
   return {
     checklists: Array.isArray(stored?.checklists) ? stored.checklists : DEFAULT_VAULT_DATA.checklists,
     questions: Array.isArray(stored?.questions) ? stored.questions : DEFAULT_VAULT_DATA.questions,
+    prompts: {
+      columns: Array.isArray(storedPrompts?.columns)
+        ? storedPrompts.columns
+        : DEFAULT_VAULT_DATA.prompts.columns,
+      kanbanPrompts: Array.isArray(storedPrompts?.kanbanPrompts)
+        ? storedPrompts.kanbanPrompts
+        : DEFAULT_VAULT_DATA.prompts.kanbanPrompts,
+      listPrompts: Array.isArray(storedPrompts?.listPrompts)
+        ? storedPrompts.listPrompts
+        : DEFAULT_VAULT_DATA.prompts.listPrompts,
+    },
     diaryEntries: Array.isArray(stored?.diaryEntries) ? stored.diaryEntries : DEFAULT_VAULT_DATA.diaryEntries,
     diaryKeyMeta: stored?.diaryKeyMeta ?? null,
     images: Array.isArray(stored?.images) ? stored.images : DEFAULT_VAULT_DATA.images,

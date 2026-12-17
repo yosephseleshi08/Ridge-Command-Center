@@ -8,8 +8,8 @@ import React, {
 } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import {
-  BookOpen,
   CheckSquare,
+  FileLock2,
   HelpCircle,
   Image as ImageIcon,
   Lightbulb,
@@ -31,7 +31,7 @@ import type {
   DecryptedDiaryPayload,
   DiaryEntryRecord,
   DiaryKeyMetadata,
-  PromptVaultData,
+  PromptItem,
   QuestionItem,
   ThemeMode,
   ThoughtItem,
@@ -41,6 +41,7 @@ import type {
 } from './types/vault';
 import { useLocalStorage } from './hooks/useLocalStorage';
 import { decryptJsonWithDek } from './services/diaryCrypto';
+import { richHtmlToPlainText } from './services/richText';
 import {
   fetchVaultData,
   formatDiaryDateLabel,
@@ -58,7 +59,10 @@ import {
 } from './components/PromptsSection';
 import { DiarySection } from './components/DiarySection';
 import { ImagesSection } from './components/ImagesSection';
-import { ThoughtsSection } from './components/ThoughtsSection';
+import {
+  getThoughtDisplayTitle,
+  ThoughtsSection,
+} from './components/ThoughtsSection';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -112,14 +116,7 @@ class VaultErrorBoundary extends Component<
 const EMPTY_VAULT_DATA: VaultData = {
   checklists: [],
   questions: [],
-  prompts: {
-    columns: [
-      { id: 'col_first', title: 'First', createdAt: 1 },
-      { id: 'col_second', title: 'Second', createdAt: 2 },
-    ],
-    kanbanPrompts: [],
-    listPrompts: [],
-  },
+  prompts: [],
   diaryEntries: [],
   diaryKeyMeta: null,
   images: [],
@@ -134,7 +131,7 @@ const NAV_ITEMS: Array<{
   { id: 'checklist', label: 'Checklist', icon: CheckSquare },
   { id: 'questions', label: 'Questions', icon: HelpCircle },
   { id: 'prompts', label: 'Prompts', icon: Terminal },
-  { id: 'diary', label: 'Diary / Journey', icon: BookOpen },
+  { id: 'diary', label: 'Secret File Vault', icon: FileLock2 },
   { id: 'images', label: 'Images', icon: ImageIcon },
   { id: 'thoughts', label: 'Thoughts', icon: Lightbulb },
 ];
@@ -146,7 +143,7 @@ interface SearchHit {
   title: string;
   snippet: string;
   targetId: string;
-  promptSubPage?: 'kanban' | 'list';
+  promptSubPage?: 'flow' | 'storage';
 }
 
 function AppContent() {
@@ -187,6 +184,9 @@ function AppContent() {
   const [focusedPromptTarget, setFocusedPromptTarget] =
     useState<PromptFocusTarget | null>(null);
   const [focusedDiaryDate, setFocusedDiaryDate] = useState<string | null>(null);
+  const [focusedDiaryFileId, setFocusedDiaryFileId] = useState<string | null>(
+    null
+  );
   const [focusedImageId, setFocusedImageId] = useState<string | null>(null);
   const [focusedThoughtId, setFocusedThoughtId] = useState<string | null>(
     null
@@ -355,7 +355,7 @@ function AppContent() {
   );
 
   const handleSavePrompts = useCallback(
-    (next: PromptVaultData) => {
+    (next: PromptItem[]) => {
       setVaultData((prev) => ({ ...prev, prompts: next }));
       void persistCollection('prompts', next);
     },
@@ -458,53 +458,37 @@ function AppContent() {
       }
     }
 
-    for (const kp of vaultData.prompts.kanbanPrompts) {
+    for (const prompt of vaultData.prompts) {
       if (
-        kp.name.toLowerCase().includes(q) ||
-        kp.body.toLowerCase().includes(q)
+        prompt.title.toLowerCase().includes(q) ||
+        prompt.body.toLowerCase().includes(q)
       ) {
         hits.push({
-          id: `kp-${kp.id}`,
+          id: `pr-${prompt.id}`,
           section: 'prompts',
-          sectionLabel: 'Prompts · Kanban',
-          title: kp.name,
-          snippet: kp.body,
-          targetId: kp.id,
-          promptSubPage: 'kanban',
-        });
-      }
-    }
-
-    for (const lp of vaultData.prompts.listPrompts) {
-      if (
-        lp.name.toLowerCase().includes(q) ||
-        lp.body.toLowerCase().includes(q)
-      ) {
-        hits.push({
-          id: `lp-${lp.id}`,
-          section: 'prompts',
-          sectionLabel: 'Prompts · List',
-          title: lp.name,
-          snippet: lp.body,
-          targetId: lp.id,
-          promptSubPage: 'list',
+          sectionLabel: prompt.inFlow ? 'Prompts · Flow' : 'Prompts · Storage',
+          title: prompt.title,
+          snippet: prompt.body,
+          targetId: prompt.id,
+          promptSubPage: prompt.inFlow ? 'flow' : 'storage',
         });
       }
     }
 
     if (diaryDek) {
       for (const entry of decryptedDiaryCache) {
+        const plainBody = richHtmlToPlainText(entry.content);
         const inTitle = entry.title.toLowerCase().includes(q);
-        const inBody = entry.content.toLowerCase().includes(q);
+        const inBody = plainBody.toLowerCase().includes(q);
         const inDate = entry.date.toLowerCase().includes(q);
         if (inTitle || inBody || inDate) {
           hits.push({
-            id: `diary-${entry.id}`,
+            id: `diary-file-${entry.id}`,
             section: 'diary',
-            sectionLabel: 'Diary / Journey',
-            title: entry.title || formatDiaryDateLabel(entry.date).full,
-            snippet: entry.content || formatDiaryDateLabel(entry.date).full,
-            targetId: entry.date,
+            sectionLabel: 'Secret File Vault',
+            title: entry.title || 'Untitled File',
+            snippet: plainBody || formatDiaryDateLabel(entry.date).full,
+            targetId: entry.id,
           });
         }
       }
@@ -514,9 +498,9 @@ function AppContent() {
           hits.push({
             id: `diary-date-${entry.id}`,
             section: 'diary',
-            sectionLabel: 'Diary / Journey',
+            sectionLabel: 'Secret File Vault',
             title: formatDiaryDateLabel(entry.date).full,
-            snippet: 'Locked entry date match',
+            snippet: 'Locked file date match',
             targetId: entry.date,
           });
         }
@@ -540,16 +524,18 @@ function AppContent() {
     }
 
     for (const thought of vaultData.thoughts) {
+      const displayTitle = getThoughtDisplayTitle(thought);
+      const plainBody = richHtmlToPlainText(thought.content);
       if (
-        thought.title.toLowerCase().includes(q) ||
-        thought.content.toLowerCase().includes(q)
+        displayTitle.toLowerCase().includes(q) ||
+        plainBody.toLowerCase().includes(q)
       ) {
         hits.push({
           id: `th-${thought.id}`,
           section: 'thoughts',
           sectionLabel: 'Thoughts',
-          title: thought.title || 'Untitled Thought',
-          snippet: thought.content,
+          title: displayTitle,
+          snippet: plainBody,
           targetId: thought.id,
         });
       }
@@ -573,7 +559,13 @@ function AppContent() {
         nonce: Date.now(),
       });
     } else if (hit.section === 'diary') {
-      setFocusedDiaryDate(hit.targetId);
+      if (hit.id.startsWith('diary-file-')) {
+        setFocusedDiaryDate(null);
+        setFocusedDiaryFileId(hit.targetId);
+      } else {
+        setFocusedDiaryFileId(null);
+        setFocusedDiaryDate(hit.targetId);
+      }
     } else if (hit.section === 'images') {
       setFocusedImageId(hit.targetId);
     } else if (hit.section === 'thoughts') {
@@ -793,7 +785,7 @@ function AppContent() {
                       setSearchFocused(false);
                     }
                   }}
-                  placeholder="Search checklists, questions, prompts, diary, images, thoughts..."
+                  placeholder="Search checklists, questions, prompts, secret files, images, thoughts..."
                   className="w-full pl-10 pr-9 py-2 rounded-lg text-sm bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-slate-400 dark:focus:border-slate-600"
                 />
                 {searchQuery && (
@@ -813,7 +805,8 @@ function AppContent() {
                   {!diaryDek && vaultData.diaryEntries.length > 0 && (
                     <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-[#0B0D12]/80 flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
                       <span>
-                        Diary is locked — unlock to search encrypted diary text.
+                        Secret File Vault is locked — unlock to search encrypted
+                        files.
                       </span>
                       <button
                         type="button"
@@ -824,7 +817,7 @@ function AppContent() {
                         }}
                         className="font-medium text-slate-900 dark:text-slate-100 underline underline-offset-2 shrink-0"
                       >
-                        Unlock Diary
+                        Unlock File
                       </button>
                     </div>
                   )}
@@ -865,7 +858,11 @@ function AppContent() {
 
         {/* Main Section Content */}
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
-          <div className="max-w-5xl mx-auto space-y-4">
+          <div
+            className={`${
+              activeSection === 'prompts' ? 'max-w-7xl' : 'max-w-5xl'
+            } mx-auto space-y-4`}
+          >
             {saveError && (
               <div className="px-4 py-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs font-medium text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2">
                 <span>{saveError}</span>
@@ -927,6 +924,7 @@ function AppContent() {
                     onSaveEntries={handleSaveDiaryEntries}
                     onSaveKeyMeta={handleSaveDiaryKeyMeta}
                     focusedDate={focusedDiaryDate}
+                    focusedFileId={focusedDiaryFileId}
                     requestUnlockTrigger={unlockDiaryTrigger}
                   />
                 )}

@@ -5,6 +5,7 @@ import type { NextFunction, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { normalizePromptCollection } from './src/services/promptUtils.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -45,16 +46,10 @@ interface MediaMetaRecord {
   diskName: string;
 }
 
-interface PromptVaultStore {
-  columns: unknown[];
-  kanbanPrompts: unknown[];
-  listPrompts: unknown[];
-}
-
 interface VaultStore {
   checklists: unknown[];
   questions: unknown[];
-  prompts: PromptVaultStore;
+  prompts: unknown[];
   diaryEntries: unknown[];
   diaryKeyMeta: unknown | null;
   images: unknown[];
@@ -62,19 +57,10 @@ interface VaultStore {
   mediaIndex: Record<string, MediaMetaRecord>;
 }
 
-const DEFAULT_PROMPT_COLUMNS = [
-  { id: 'col_first', title: 'First', createdAt: 1 },
-  { id: 'col_second', title: 'Second', createdAt: 2 },
-];
-
 const DEFAULT_VAULT_STORE: VaultStore = {
   checklists: [],
   questions: [],
-  prompts: {
-    columns: DEFAULT_PROMPT_COLUMNS,
-    kanbanPrompts: [],
-    listPrompts: [],
-  },
+  prompts: [],
   diaryEntries: [],
   diaryKeyMeta: null,
   images: [],
@@ -107,28 +93,11 @@ function readJsonFile<T>(filePath: string, fallback: T): T {
 
 function readVaultStore(): VaultStore {
   const raw = readJsonFile<Partial<VaultStore>>(VAULT_FILE, {});
-  const rawPrompts =
-    raw.prompts && typeof raw.prompts === 'object'
-      ? (raw.prompts as Partial<PromptVaultStore>)
-      : null;
 
   return {
     checklists: Array.isArray(raw.checklists) ? raw.checklists : [],
     questions: Array.isArray(raw.questions) ? raw.questions : [],
-    prompts: {
-      columns:
-        rawPrompts && Array.isArray(rawPrompts.columns)
-          ? rawPrompts.columns
-          : DEFAULT_PROMPT_COLUMNS,
-      kanbanPrompts:
-        rawPrompts && Array.isArray(rawPrompts.kanbanPrompts)
-          ? rawPrompts.kanbanPrompts
-          : [],
-      listPrompts:
-        rawPrompts && Array.isArray(rawPrompts.listPrompts)
-          ? rawPrompts.listPrompts
-          : [],
-    },
+    prompts: normalizePromptCollection(raw.prompts),
     diaryEntries: Array.isArray(raw.diaryEntries) ? raw.diaryEntries : [],
     diaryKeyMeta: raw.diaryKeyMeta ?? null,
     images: Array.isArray(raw.images) ? raw.images : [],
@@ -449,16 +418,13 @@ async function startServer(): Promise<void> {
       const allowedArrayCols = new Set([
         'checklists',
         'questions',
+        'prompts',
         'diaryEntries',
         'images',
         'thoughts',
       ]);
 
-      if (
-        name !== 'diaryKeyMeta' &&
-        name !== 'prompts' &&
-        !allowedArrayCols.has(name)
-      ) {
+      if (name !== 'diaryKeyMeta' && !allowedArrayCols.has(name)) {
         res.status(400).json({ error: 'Invalid collection name.' });
         return;
       }
@@ -472,22 +438,12 @@ async function startServer(): Promise<void> {
         }
         store.diaryKeyMeta = val;
       } else if (name === 'prompts') {
-        const val = req.body?.value as Partial<PromptVaultStore> | undefined;
-        if (
-          !val ||
-          typeof val !== 'object' ||
-          !Array.isArray(val.columns) ||
-          !Array.isArray(val.kanbanPrompts) ||
-          !Array.isArray(val.listPrompts)
-        ) {
-          res.status(400).json({ error: 'Invalid prompts payload.' });
+        const items = req.body?.value;
+        if (!Array.isArray(items)) {
+          res.status(400).json({ error: 'Collection payload must be an array.' });
           return;
         }
-        store.prompts = {
-          columns: val.columns,
-          kanbanPrompts: val.kanbanPrompts,
-          listPrompts: val.listPrompts,
-        };
+        store.prompts = normalizePromptCollection(items);
       } else {
         const items = req.body?.value;
         if (!Array.isArray(items)) {

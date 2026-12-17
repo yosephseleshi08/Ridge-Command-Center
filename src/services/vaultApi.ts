@@ -398,3 +398,65 @@ export function exportVaultJsonBackup(data: VaultData): void {
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
 }
+
+function extensionFromMimeType(mimeType?: string): string {
+  const clean = (mimeType || '').toLowerCase();
+  if (clean.includes('png')) return 'png';
+  if (clean.includes('webp')) return 'webp';
+  if (clean.includes('gif')) return 'gif';
+  if (clean.includes('svg')) return 'svg';
+  if (clean.includes('avif')) return 'avif';
+  return 'jpg';
+}
+
+export function buildImageDownloadName(
+  rawName?: string,
+  mimeType?: string,
+  fallbackBase = 'vault-image'
+): string {
+  const ext = extensionFromMimeType(mimeType);
+  const cleaned = (rawName || '')
+    .trim()
+    .replace(/[\\/:*?"<>|]+/g, '-');
+  if (!cleaned) {
+    return `${fallbackBase}.${ext}`;
+  }
+  if (/\.(png|jpe?g|webp|gif|svg|avif)$/i.test(cleaned)) {
+    return cleaned;
+  }
+  return `${cleaned}.${ext}`;
+}
+
+export async function downloadImageAsset(
+  url: string,
+  rawName?: string,
+  mimeType?: string
+): Promise<void> {
+  const fileName = buildImageDownloadName(rawName, mimeType);
+  if (url.startsWith('data:') || url.startsWith('blob:')) {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    return;
+  }
+
+  const res = await fetch(url, { credentials: 'include' });
+  if (!res.ok) {
+    throw new Error('Failed to download image.');
+  }
+  const blob = await res.blob();
+  const objUrl = URL.createObjectURL(blob);
+  try {
+    const a = document.createElement('a');
+    a.href = objUrl;
+    a.download = buildImageDownloadName(rawName, blob.type || mimeType);
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(objUrl), 1000);
+  }
+}

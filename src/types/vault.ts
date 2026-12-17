@@ -108,39 +108,27 @@ export interface ThoughtItem {
   updatedAt: number;
 }
 
-export interface PromptColumn {
+export interface FlowPosition {
+  x: number;
+  y: number;
+}
+
+export interface PromptItem {
   id: string;
   title: string;
-  createdAt: number;
-}
-
-export interface KanbanPromptItem {
-  id: string;
-  columnId: string;
-  name: string;
   body: string;
+  color: string;
+  inFlow: boolean;
+  flowPosition: FlowPosition;
+  connections: string[];
   createdAt: number;
   updatedAt: number;
-}
-
-export interface ListPromptItem {
-  id: string;
-  name: string;
-  body: string;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface PromptVaultData {
-  columns: PromptColumn[];
-  kanbanPrompts: KanbanPromptItem[];
-  listPrompts: ListPromptItem[];
 }
 
 export interface VaultData {
   checklists: ChecklistCollection[];
   questions: QuestionItem[];
-  prompts: PromptVaultData;
+  prompts: PromptItem[];
   diaryEntries: DiaryEntryRecord[];
   diaryKeyMeta: DiaryKeyMetadata | null;
   images: VaultImageItem[];

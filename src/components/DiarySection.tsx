@@ -1,16 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
-  BookOpen,
-  Calendar,
   Check,
   Copy,
   Download,
+  FileLock2,
+  FileText,
   ImagePlus,
   KeyRound,
   Lock,
+  Maximize2,
+  Minimize2,
   Pencil,
   Plus,
+  Search,
   ShieldCheck,
   Trash2,
   Unlock,
@@ -37,6 +40,9 @@ import {
   loadDecryptedDiaryImageUrl,
   uploadEncryptedDiaryImage,
 } from '../services/vaultApi';
+import { richHtmlToPlainText, sanitizeRichHtml } from '../services/richText';
+import { RichTextDocument } from './RichTextDocument';
+import { RichTextEditor } from './RichTextEditor';
 
 interface DiarySectionProps {
   diaryEntries: DiaryEntryRecord[];
@@ -47,32 +53,74 @@ interface DiarySectionProps {
   onSaveEntries: (next: DiaryEntryRecord[]) => Promise<void>;
   onSaveKeyMeta: (meta: DiaryKeyMetadata) => Promise<void>;
   focusedDate?: string | null;
+  focusedFileId?: string | null;
   requestUnlockTrigger?: number;
 }
 
-type DiaryViewMode =
-  | { type: 'dates' }
-  | { type: 'date-detail'; date: string }
-  | { type: 'editor'; entryId?: string; defaultDate: string };
+type VaultViewMode =
+  | { type: 'overview' }
+  | { type: 'file-detail'; fileId: string }
+  | { type: 'editor'; fileId?: string; defaultDate: string };
 
-const DATE_CARD_PALETTE = [
-  'bg-sky-50/90 dark:bg-sky-950/30 border-sky-200/80 dark:border-sky-800/50 hover:border-sky-300 dark:hover:border-sky-700',
-  'bg-emerald-50/90 dark:bg-emerald-950/30 border-emerald-200/80 dark:border-emerald-800/50 hover:border-emerald-300 dark:hover:border-emerald-700',
-  'bg-amber-50/90 dark:bg-amber-950/30 border-amber-200/80 dark:border-amber-800/50 hover:border-amber-300 dark:hover:border-amber-700',
-  'bg-indigo-50/90 dark:bg-indigo-950/30 border-indigo-200/80 dark:border-indigo-800/50 hover:border-indigo-300 dark:hover:border-indigo-700',
-  'bg-rose-50/90 dark:bg-rose-950/30 border-rose-200/80 dark:border-rose-800/50 hover:border-rose-300 dark:hover:border-rose-700',
-  'bg-teal-50/90 dark:bg-teal-950/30 border-teal-200/80 dark:border-teal-800/50 hover:border-teal-300 dark:hover:border-teal-700',
+const FILE_CARD_ACCENT = [
+  'bg-sky-50/70 dark:bg-[#131A27] border-sky-200/80 dark:border-sky-900/50 hover:border-sky-400 dark:hover:border-sky-700',
+  'bg-emerald-50/70 dark:bg-[#121D1B] border-emerald-200/80 dark:border-emerald-900/50 hover:border-emerald-400 dark:hover:border-emerald-700',
+  'bg-amber-50/70 dark:bg-[#1D1A12] border-amber-200/80 dark:border-amber-900/50 hover:border-amber-400 dark:hover:border-amber-700',
+  'bg-indigo-50/70 dark:bg-[#151828] border-indigo-200/80 dark:border-indigo-900/50 hover:border-indigo-400 dark:hover:border-indigo-700',
+  'bg-rose-50/70 dark:bg-[#1F151A] border-rose-200/80 dark:border-rose-900/50 hover:border-rose-400 dark:hover:border-rose-700',
+  'bg-teal-50/70 dark:bg-[#121D1F] border-teal-200/80 dark:border-teal-900/50 hover:border-teal-400 dark:hover:border-teal-700',
 ];
 
-function stableDateColorIndex(date: string, fallbackIndex: number): number {
+function stableCardColorIndex(key: string, fallbackIndex: number): number {
   if (Number.isInteger(fallbackIndex) && fallbackIndex >= 0) {
-    return fallbackIndex % DATE_CARD_PALETTE.length;
+    return fallbackIndex % FILE_CARD_ACCENT.length;
   }
   let hash = 0;
-  for (let i = 0; i < date.length; i++) {
-    hash = (hash * 31 + date.charCodeAt(i)) >>> 0;
+  for (let i = 0; i < key.length; i++) {
+    hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
   }
-  return hash % DATE_CARD_PALETTE.length;
+  return hash % FILE_CARD_ACCENT.length;
+}
+
+function extensionFromMime(mimeType: string): string {
+  const clean = (mimeType || '').toLowerCase();
+  if (clean.includes('png')) return 'png';
+  if (clean.includes('webp')) return 'webp';
+  if (clean.includes('gif')) return 'gif';
+  if (clean.includes('svg')) return 'svg';
+  if (clean.includes('avif')) return 'avif';
+  return 'jpg';
+}
+
+function buildDownloadFileName(
+  rawName: string | undefined,
+  mimeType: string,
+  fallbackBase = 'evidence-image'
+): string {
+  const ext = extensionFromMime(mimeType);
+  const cleaned = (rawName || '')
+    .trim()
+    .replace(/[\\/:*?"<>|]+/g, '-');
+  if (!cleaned) {
+    return `${fallbackBase}.${ext}`;
+  }
+  if (/\.(png|jpe?g|webp|gif|svg|avif)$/i.test(cleaned)) {
+    return cleaned;
+  }
+  return `${cleaned}.${ext}`;
+}
+
+function triggerImageDownload(
+  url: string,
+  fileName: string | undefined,
+  mimeType: string
+): void {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = buildDownloadFileName(fileName, mimeType);
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
 }
 
 export const DiarySection: React.FC<DiarySectionProps> = ({
@@ -84,13 +132,16 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
   onSaveEntries,
   onSaveKeyMeta,
   focusedDate,
+  focusedFileId,
   requestUnlockTrigger,
 }) => {
-  const [view, setView] = useState<DiaryViewMode>({ type: 'dates' });
-  const [pendingAction, setPendingAction] = useState<DiaryViewMode | null>(
+  const [view, setView] = useState<VaultViewMode>({ type: 'overview' });
+  const [pendingAction, setPendingAction] = useState<VaultViewMode | null>(
     null
   );
+  const [pendingFocusDate, setPendingFocusDate] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [fileSearch, setFileSearch] = useState('');
 
   // Setup state
   const [setupPass, setSetupPass] = useState('');
@@ -114,99 +165,93 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
   const [authError, setAuthError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
 
-  // Decrypted entries cache for active detail view
-  const [decryptedEntries, setDecryptedEntries] = useState<
-    DecryptedDiaryEntry[]
-  >([]);
+  // All decrypted files in memory while unlocked
+  const [decryptedFiles, setDecryptedFiles] = useState<DecryptedDiaryEntry[]>(
+    []
+  );
   const [decrypting, setDecrypting] = useState(false);
   const [decryptError, setDecryptError] = useState<string | null>(null);
   const [decryptedImgUrls, setDecryptedImgUrls] = useState<
     Record<string, string>
   >({});
-  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
-  const [confirmDeleteEntryId, setConfirmDeleteEntryId] = useState<
-    string | null
-  >(null);
+  const [lightboxImage, setLightboxImage] = useState<{
+    url: string;
+    name: string;
+    mimeType: string;
+  } | null>(null);
+  const [confirmDeleteFileId, setConfirmDeleteFileId] = useState<string | null>(
+    null
+  );
+  const [isReadFullscreen, setIsReadFullscreen] = useState(false);
 
   // Editor state
+  const [editorSessionKey, setEditorSessionKey] = useState('init');
   const [editorDate, setEditorDate] = useState(getTodayLocalDate());
   const [editorTitle, setEditorTitle] = useState('');
-  const [editorContent, setEditorContent] = useState('');
+  const [editorInitialHtml, setEditorInitialHtml] = useState('');
+  const [editorContentHtml, setEditorContentHtml] = useState('');
   const [editorExistingImages, setEditorExistingImages] = useState<
     DiaryImageRef[]
   >([]);
   const [editorNewFiles, setEditorNewFiles] = useState<
-    Array<{ file: File; previewUrl: string }>
+    Array<{ file: File; previewUrl: string; customName: string }>
   >([]);
-  const [savingEntry, setSavingEntry] = useState(false);
+  const [savingFile, setSavingFile] = useState(false);
   const [editorError, setEditorError] = useState<string | null>(null);
 
-  // Group entries strictly by date for the main view (NO text/title previews!)
-  const dateGroups = useMemo(() => {
-    const map = new Map<
-      string,
-      { date: string; count: number; colorIndex: number }
-    >();
-    for (const entry of diaryEntries) {
-      const existing = map.get(entry.date);
-      if (existing) {
-        existing.count += 1;
-      } else {
-        map.set(entry.date, {
-          date: entry.date,
-          count: 1,
-          colorIndex: stableDateColorIndex(entry.date, entry.colorIndex),
-        });
+  // Lock active view back to overview if user locks vault
+  useEffect(() => {
+    if (!dek) {
+      setView({ type: 'overview' });
+      setIsReadFullscreen(false);
+      setDecryptedFiles([]);
+      setLightboxImage(null);
+      setConfirmDeleteFileId(null);
+    }
+  }, [dek]);
+
+  // Allow Escape key to exit full-screen reading mode when no overlay is open
+  useEffect(() => {
+    if (
+      view.type !== 'file-detail' ||
+      !isReadFullscreen ||
+      lightboxImage ||
+      authModalOpen
+    ) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsReadFullscreen(false);
       }
-    }
-    return Array.from(map.values()).sort((a, b) =>
-      b.date.localeCompare(a.date)
-    );
-  }, [diaryEntries]);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [view.type, isReadFullscreen, lightboxImage, authModalOpen]);
 
+  // Decrypt all encrypted file records whenever DEK is unlocked in memory
   useEffect(() => {
-    if (focusedDate) {
-      if (dek) {
-        setView({ type: 'date-detail', date: focusedDate });
-      } else {
-        setPendingAction({ type: 'date-detail', date: focusedDate });
-        setAuthModalOpen(true);
-      }
+    if (!dek) {
+      setDecryptedFiles([]);
+      setDecrypting(false);
+      return;
     }
-  }, [focusedDate, dek]);
-
-  useEffect(() => {
-    if (requestUnlockTrigger && requestUnlockTrigger > 0 && !dek) {
-      setAuthModalOpen(true);
-    }
-  }, [requestUnlockTrigger, dek]);
-
-  // Lock active view back to dates if user locks diary from settings/header
-  useEffect(() => {
-    if (!dek && view.type !== 'dates') {
-      setView({ type: 'dates' });
-      setDecryptedEntries([]);
-    }
-  }, [dek, view.type]);
-
-  // Decrypt entries for the selected date when in date-detail mode
-  useEffect(() => {
-    if (view.type !== 'date-detail' || !dek) {
-      setDecryptedEntries([]);
+    if (diaryEntries.length === 0) {
+      setDecryptedFiles([]);
+      setDecrypting(false);
       return;
     }
 
     let cancelled = false;
-    const targetDate = view.date;
-    const matching = diaryEntries
-      .filter((e) => e.date === targetDate)
-      .sort((a, b) => b.updatedAt - a.updatedAt);
-
     setDecrypting(true);
     setDecryptError(null);
 
+    const sortedRecords = [...diaryEntries].sort(
+      (a, b) => b.updatedAt - a.updatedAt
+    );
+
     Promise.all(
-      matching.map(async (rec) => {
+      sortedRecords.map(async (rec) => {
         const payload = await decryptJsonWithDek<DecryptedDiaryPayload>(
           dek,
           rec.encryptedPayload
@@ -225,13 +270,13 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
     )
       .then((items) => {
         if (!cancelled) {
-          setDecryptedEntries(items);
+          setDecryptedFiles(items);
         }
       })
       .catch(() => {
         if (!cancelled) {
           setDecryptError(
-            'Unable to decrypt entries for this date with the current key.'
+            'Unable to decrypt files with the current vault passphrase.'
           );
         }
       })
@@ -242,16 +287,62 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [view, dek, diaryEntries]);
+  }, [dek, diaryEntries]);
 
-  // Load & decrypt images attached to visible entries (or existing images when editing)
+  // Deep-link from Global Search by file ID or date
+  useEffect(() => {
+    if (focusedFileId) {
+      if (dek) {
+        setView({ type: 'file-detail', fileId: focusedFileId });
+      } else {
+        setPendingAction({ type: 'file-detail', fileId: focusedFileId });
+        setAuthModalOpen(true);
+      }
+      return;
+    }
+    if (focusedDate) {
+      if (dek) {
+        const match =
+          decryptedFiles.find((f) => f.date === focusedDate) ||
+          diaryEntries.find((r) => r.date === focusedDate);
+        if (match) {
+          setView({ type: 'file-detail', fileId: match.id });
+        }
+      } else {
+        setPendingFocusDate(focusedDate);
+        setAuthModalOpen(true);
+      }
+    }
+  }, [focusedFileId, focusedDate, dek, decryptedFiles, diaryEntries]);
+
+  // Resolve pending date-based deep-link right after unlock
+  useEffect(() => {
+    if (dek && pendingFocusDate) {
+      const match = diaryEntries.find((r) => r.date === pendingFocusDate);
+      if (match) {
+        setView({ type: 'file-detail', fileId: match.id });
+      }
+      setPendingFocusDate(null);
+    }
+  }, [dek, pendingFocusDate, diaryEntries]);
+
+  useEffect(() => {
+    if (requestUnlockTrigger && requestUnlockTrigger > 0 && !dek) {
+      setAuthModalOpen(true);
+    }
+  }, [requestUnlockTrigger, dek]);
+
+  const activeFile = useMemo(() => {
+    if (view.type !== 'file-detail') return null;
+    return decryptedFiles.find((f) => f.id === view.fileId) ?? null;
+  }, [view, decryptedFiles]);
+
+  // Load & decrypt images attached to the open file or editor
   useEffect(() => {
     if (!dek) return;
     const refs: DiaryImageRef[] = [];
-    if (view.type === 'date-detail') {
-      for (const entry of decryptedEntries) {
-        refs.push(...entry.images);
-      }
+    if (view.type === 'file-detail' && activeFile) {
+      refs.push(...activeFile.images);
     } else if (view.type === 'editor') {
       refs.push(...editorExistingImages);
     }
@@ -277,9 +368,9 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [dek, view, decryptedEntries, editorExistingImages, decryptedImgUrls]);
+  }, [dek, view, activeFile, editorExistingImages, decryptedImgUrls]);
 
-  // Cleanup all decrypted Object URLs on unmount or when diary locks
+  // Cleanup all decrypted Object URLs when vault locks
   useEffect(() => {
     if (!dek) {
       setDecryptedImgUrls((prev) => {
@@ -289,39 +380,64 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
     }
   }, [dek]);
 
+  const filteredFiles = useMemo(() => {
+    const q = fileSearch.trim().toLowerCase();
+    if (!q) return decryptedFiles;
+    return decryptedFiles.filter((file) => {
+      const title = (file.title || 'Untitled File').toLowerCase();
+      const plain = richHtmlToPlainText(file.content).toLowerCase();
+      const dateFull = formatDiaryDateLabel(file.date).full.toLowerCase();
+      return (
+        title.includes(q) ||
+        plain.includes(q) ||
+        file.date.toLowerCase().includes(q) ||
+        dateFull.includes(q)
+      );
+    });
+  }, [decryptedFiles, fileSearch]);
+
   const openEditorForNew = (defaultDate = getTodayLocalDate()) => {
-    const nextView: DiaryViewMode = { type: 'editor', defaultDate };
+    const nextView: VaultViewMode = { type: 'editor', defaultDate };
     if (!dek) {
       setPendingAction(nextView);
       setAuthModalOpen(true);
       return;
     }
+    setEditorSessionKey(`new-${Date.now()}`);
     setEditorDate(defaultDate);
     setEditorTitle('');
-    setEditorContent('');
+    setEditorInitialHtml('');
+    setEditorContentHtml('');
     setEditorExistingImages([]);
     setEditorNewFiles([]);
     setEditorError(null);
+    setIsReadFullscreen(false);
     setView(nextView);
   };
 
-  const openEditorForExisting = (entry: DecryptedDiaryEntry) => {
-    setEditorDate(entry.date);
-    setEditorTitle(entry.title);
-    setEditorContent(entry.content);
-    setEditorExistingImages(entry.images);
+  const openEditorForExisting = (file: DecryptedDiaryEntry) => {
+    const sanitizedInitial = sanitizeRichHtml(file.content);
+    setEditorSessionKey(`edit-${file.id}-${Date.now()}`);
+    setEditorDate(file.date);
+    setEditorTitle(file.title);
+    setEditorInitialHtml(sanitizedInitial);
+    setEditorContentHtml(sanitizedInitial);
+    setEditorExistingImages(file.images);
     setEditorNewFiles([]);
     setEditorError(null);
-    setView({ type: 'editor', entryId: entry.id, defaultDate: entry.date });
+    setIsReadFullscreen(false);
+    setView({ type: 'editor', fileId: file.id, defaultDate: file.date });
   };
 
-  const openDateDetail = (date: string) => {
-    const nextView: DiaryViewMode = { type: 'date-detail', date };
+  const openFileDetail = (fileId: string) => {
+    const nextView: VaultViewMode = { type: 'file-detail', fileId };
     if (!dek) {
       setPendingAction(nextView);
       setAuthModalOpen(true);
       return;
     }
+    setConfirmDeleteFileId(null);
+    setIsReadFullscreen(false);
     setView(nextView);
   };
 
@@ -329,13 +445,16 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
     setAuthModalOpen(false);
     if (pendingAction) {
       if (pendingAction.type === 'editor') {
+        setEditorSessionKey(`new-${Date.now()}`);
         setEditorDate(pendingAction.defaultDate);
         setEditorTitle('');
-        setEditorContent('');
+        setEditorInitialHtml('');
+        setEditorContentHtml('');
         setEditorExistingImages([]);
         setEditorNewFiles([]);
         setEditorError(null);
       }
+      setIsReadFullscreen(false);
       setView(pendingAction);
       setPendingAction(null);
     }
@@ -345,7 +464,7 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
     e.preventDefault();
     setAuthError(null);
     if (setupPass.length < 6) {
-      setAuthError('Choose a diary passphrase of at least 6 characters.');
+      setAuthError('Choose a passphrase of at least 6 characters.');
       return;
     }
     if (setupPass !== setupConfirm) {
@@ -400,7 +519,7 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
       } else {
         if (newPassAfterRecovery.length < 6) {
           throw new Error(
-            'New diary passphrase must be at least 6 characters.'
+            'New file passphrase must be at least 6 characters.'
           );
         }
         const { updatedMeta, dek: recoveredDek } = await recoverDiaryWithKey(
@@ -417,7 +536,9 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
       }
     } catch (err) {
       setAuthError(
-        err instanceof Error ? err.message : 'Could not unlock diary.'
+        err instanceof Error
+          ? err.message
+          : 'Could not unlock Secret File Vault.'
       );
     } finally {
       setAuthBusy(false);
@@ -430,6 +551,7 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
     const mapped = files.map((file) => ({
       file,
       previewUrl: URL.createObjectURL(file),
+      customName: file.name || 'evidence-image.jpg',
     }));
     setEditorNewFiles((prev) => [...prev, ...mapped]);
     e.target.value = '';
@@ -443,48 +565,59 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
     });
   };
 
-  const handleSaveEntry = async (e: React.FormEvent) => {
+  const handleSaveFile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!dek) return;
     setEditorError(null);
 
+    const trimmedTitle = editorTitle.trim();
+    const sanitizedHtml = sanitizeRichHtml(editorContentHtml);
+    const plainText = richHtmlToPlainText(sanitizedHtml);
+
+    if (!trimmedTitle) {
+      setEditorError('Enter a title for this file.');
+      return;
+    }
     if (!editorDate) {
-      setEditorError('Please select a date for this entry.');
+      setEditorError('Please select a record date for this file.');
       return;
     }
     if (
-      !editorContent.trim() &&
-      !editorTitle.trim() &&
+      !plainText &&
       editorExistingImages.length === 0 &&
       editorNewFiles.length === 0
     ) {
-      setEditorError('Write your entry or attach an image before saving.');
+      setEditorError('Add file notes or attach at least one image before saving.');
       return;
     }
 
-    setSavingEntry(true);
+    setSavingFile(true);
     try {
       const uploadedRefs: DiaryImageRef[] = [];
       for (const item of editorNewFiles) {
         const ref = await uploadEncryptedDiaryImage(dek, item.file);
-        uploadedRefs.push(ref);
+        uploadedRefs.push({
+          ...ref,
+          name: item.customName.trim() || ref.name,
+        });
       }
 
       const finalImages = [...editorExistingImages, ...uploadedRefs];
       const payload: DecryptedDiaryPayload = {
-        title: editorTitle.trim(),
-        content: editorContent,
+        title: trimmedTitle,
+        content: sanitizedHtml,
         images: finalImages,
       };
       const encryptedPayload = await encryptJsonWithDek(dek, payload);
       const now = Date.now();
 
-      const editingId = view.type === 'editor' ? view.entryId : undefined;
+      const editingId = view.type === 'editor' ? view.fileId : undefined;
+      let targetFileId: string;
       let nextEntries: DiaryEntryRecord[];
 
       if (editingId) {
-        // Delete any images removed while editing
-        const original = decryptedEntries.find((d) => d.id === editingId);
+        targetFileId = editingId;
+        const original = decryptedFiles.find((d) => d.id === editingId);
         if (original) {
           const keptIds = new Set(finalImages.map((img) => img.id));
           for (const oldImg of original.images) {
@@ -499,23 +632,21 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
             ? {
                 ...rec,
                 date: editorDate,
-                colorIndex: stableDateColorIndex(editorDate, rec.colorIndex),
+                colorIndex: stableCardColorIndex(trimmedTitle, rec.colorIndex),
                 encryptedPayload,
                 updatedAt: now,
               }
             : rec
         );
       } else {
-        const existingDateGroup = dateGroups.find((g) => g.date === editorDate);
-        const colorIndex = existingDateGroup
-          ? existingDateGroup.colorIndex
-          : (dateGroups.length + diaryEntries.length) %
-            DATE_CARD_PALETTE.length;
-
+        targetFileId = `file_${crypto.randomUUID()}`;
         const newRecord: DiaryEntryRecord = {
-          id: `diary_${crypto.randomUUID()}`,
+          id: targetFileId,
           date: editorDate,
-          colorIndex,
+          colorIndex: stableCardColorIndex(
+            trimmedTitle,
+            diaryEntries.length
+          ),
           encryptedPayload,
           createdAt: now,
           updatedAt: now,
@@ -526,39 +657,39 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
       await onSaveEntries(nextEntries);
       editorNewFiles.forEach((f) => URL.revokeObjectURL(f.previewUrl));
       setEditorNewFiles([]);
-      setView({ type: 'dates' });
+
+      // Exit Edit Mode and open directly in Full Screen Read Mode
+      setView({ type: 'file-detail', fileId: targetFileId });
+      setIsReadFullscreen(true);
     } catch (err) {
       setEditorError(
-        err instanceof Error ? err.message : 'Failed to encrypt and save entry.'
+        err instanceof Error ? err.message : 'Failed to encrypt and save file.'
       );
     } finally {
-      setSavingEntry(false);
+      setSavingFile(false);
     }
   };
 
-  const handleDeleteEntry = async (entry: DecryptedDiaryEntry) => {
-    for (const img of entry.images) {
+  const handleDeleteFile = async (file: DecryptedDiaryEntry) => {
+    for (const img of file.images) {
       await deleteEncryptedDiaryImage(img.id).catch(() => undefined);
     }
-    const next = diaryEntries.filter((e) => e.id !== entry.id);
+    const next = diaryEntries.filter((e) => e.id !== file.id);
     await onSaveEntries(next);
-    setConfirmDeleteEntryId(null);
-
-    const remainingForDate = next.some((e) => e.date === entry.date);
-    if (!remainingForDate) {
-      setView({ type: 'dates' });
-    }
+    setConfirmDeleteFileId(null);
+    setIsReadFullscreen(false);
+    setView({ type: 'overview' });
   };
 
   const downloadRecoveryFile = (key: string) => {
     const content = [
-      'My Vault — Diary Encryption Recovery Key',
-      '========================================',
+      'My Vault — Secret File Vault Recovery Key',
+      '==========================================',
       '',
       'Keep this Recovery Key offline in a safe place.',
-      'Your Diary / Journey entries are encrypted with AES-256-GCM.',
-      'If you forget your Diary passphrase, you can use this Recovery Key to reset it.',
-      'If you lose BOTH your passphrase and this Recovery Key, your diary entries cannot be recovered.',
+      'Your Secret File Vault files and evidence are encrypted with AES-256-GCM.',
+      'If you forget your File Vault passphrase, you can use this Recovery Key to reset it.',
+      'If you lose BOTH your passphrase and this Recovery Key, encrypted files cannot be recovered.',
       '',
       `Recovery Key: ${key}`,
       '',
@@ -567,55 +698,62 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'my-vault-diary-recovery-key.txt';
+    a.download = 'my-vault-file-recovery-key.txt';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
   };
 
+  const renderLockButton = () => {
+    if (!diaryKeyMeta) return null;
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          if (dek) {
+            onLockDiary();
+          } else {
+            setPendingAction(null);
+            setAuthModalOpen(true);
+          }
+        }}
+        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131720] text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+      >
+        {dek ? (
+          <>
+            <Lock className="w-3.5 h-3.5" />
+            <span>Lock File</span>
+          </>
+        ) : (
+          <>
+            <Unlock className="w-3.5 h-3.5" />
+            <span>Unlock File</span>
+          </>
+        )}
+      </button>
+    );
+  };
+
   return (
     <div className="space-y-6">
-      {/* Main Journey Date Collection */}
-      {view.type === 'dates' && (
+      {/* ================================================================= */}
+      {/* OVERVIEW: LIST FILES BY TITLE                                     */}
+      {/* ================================================================= */}
+      {view.type === 'overview' && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-                My Journey
+                Secret File Vault
               </h1>
               <p className="text-sm text-slate-500 dark:text-slate-400">
-                Private, end-to-end encrypted daily memories and reflections.
+                Private, end-to-end encrypted files and evidence.
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {diaryKeyMeta && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (dek) {
-                      onLockDiary();
-                    } else {
-                      setPendingAction(null);
-                      setAuthModalOpen(true);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131720] text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-                >
-                  {dek ? (
-                    <>
-                      <Lock className="w-3.5 h-3.5" />
-                      <span>Lock Diary</span>
-                    </>
-                  ) : (
-                    <>
-                      <Unlock className="w-3.5 h-3.5" />
-                      <span>Unlock Diary</span>
-                    </>
-                  )}
-                </button>
-              )}
+              {renderLockButton()}
 
               <button
                 type="button"
@@ -623,19 +761,20 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0"
               >
                 <Plus className="w-4 h-4" />
-                <span>Write Your Journey</span>
+                <span>New File</span>
               </button>
             </div>
           </div>
 
-          {dateGroups.length === 0 ? (
+          {diaryEntries.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-800 bg-white/70 dark:bg-[#131720]/60 p-12 text-center">
-              <BookOpen className="w-9 h-9 mx-auto mb-3 text-slate-400 dark:text-slate-500" />
+              <FileLock2 className="w-9 h-9 mx-auto mb-3 text-slate-400 dark:text-slate-500" />
               <h2 className="text-base font-medium text-slate-900 dark:text-slate-100 mb-1">
-                Your journey starts here
+                Your Secret File Vault is empty
               </h2>
-              <p className="text-sm text-slate-500 dark:text-slate-400 mb-5">
-                Only dates appear on this page — your writing stays private inside each date.
+              <p className="text-sm text-slate-500 dark:text-slate-400 mb-5 max-w-md mx-auto">
+                Store encrypted business notes, records, and downloadable
+                evidence files secured with your private vault key.
               </p>
               <button
                 type="button"
@@ -643,150 +782,284 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors whitespace-nowrap"
               >
                 <Plus className="w-4 h-4" />
-                <span>Write Your Journey</span>
+                <span>New File</span>
               </button>
             </div>
+          ) : !dek ? (
+            /* Locked Vault Overview — titles remain encrypted until unlocked */
+            <div className="space-y-4">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131720] p-6 sm:p-8 text-center space-y-4 shadow-xs">
+                <div className="w-11 h-11 mx-auto rounded-xl bg-slate-100 dark:bg-slate-800/80 flex items-center justify-center text-slate-700 dark:text-slate-200">
+                  <Lock className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                    Vault Locked
+                  </h2>
+                  <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                    <span className="tabular-nums font-medium text-slate-700 dark:text-slate-300">
+                      {diaryEntries.length}
+                    </span>{' '}
+                    encrypted {diaryEntries.length === 1 ? 'file' : 'files'}{' '}
+                    stored. Unlock with your passphrase to view file titles and
+                    contents.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingAction(null);
+                    setAuthModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors whitespace-nowrap"
+                >
+                  <Unlock className="w-4 h-4" />
+                  <span>Unlock File</span>
+                </button>
+              </div>
+            </div>
+          ) : decryptError ? (
+            <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-sm text-rose-700 dark:text-rose-300">
+              {decryptError}
+            </div>
+          ) : decrypting ? (
+            <div className="p-10 text-center text-sm text-slate-500 dark:text-slate-400">
+              Decrypting files...
+            </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
-              {dateGroups.map((group) => {
-                const label = formatDiaryDateLabel(group.date);
-                const palette =
-                  DATE_CARD_PALETTE[
-                    group.colorIndex % DATE_CARD_PALETTE.length
-                  ];
-                return (
-                  <button
-                    key={group.date}
-                    type="button"
-                    onClick={() => openDateDetail(group.date)}
-                    className={`text-left rounded-xl border p-4 transition-all shadow-2xs hover:shadow-sm ${palette}`}
-                  >
-                    <div className="flex items-center justify-between gap-2 mb-3">
-                      <span className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        {label.weekday}
-                      </span>
-                      <Calendar className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
-                    </div>
-                    <p className="text-base font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                      {label.monthDay}
-                    </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-                      {label.year}
-                      {group.count > 1 ? ` · ${group.count} entries` : ''}
-                    </p>
-                  </button>
-                );
-              })}
+            <div className="space-y-4">
+              {decryptedFiles.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="relative flex-1 max-w-sm min-w-[200px]">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="search"
+                      value={fileSearch}
+                      onChange={(e) => setFileSearch(e.target.value)}
+                      placeholder="Filter files by title or date..."
+                      className="w-full pl-9 pr-8 py-2 rounded-lg text-sm bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-slate-400 dark:focus:border-slate-600"
+                    />
+                    {fileSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setFileSearch('')}
+                        aria-label="Clear file filter"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                    {filteredFiles.length}{' '}
+                    {filteredFiles.length === 1 ? 'file' : 'files'}
+                  </p>
+                </div>
+              )}
+
+              {filteredFiles.length === 0 ? (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131720] p-10 text-center text-sm text-slate-500 dark:text-slate-400">
+                  No files match your filter.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  {filteredFiles.map((file) => {
+                    const dateLabel = formatDiaryDateLabel(file.date);
+                    const accent =
+                      FILE_CARD_ACCENT[
+                        stableCardColorIndex(
+                          file.title || file.date,
+                          file.colorIndex
+                        )
+                      ];
+                    const displayTitle = file.title.trim() || 'Untitled File';
+
+                    return (
+                      <button
+                        key={file.id}
+                        type="button"
+                        onClick={() => openFileDetail(file.id)}
+                        className={`text-left rounded-xl border p-4 sm:p-5 transition-all shadow-2xs hover:shadow-sm flex flex-col justify-between gap-3 ${accent}`}
+                      >
+                        <div className="flex items-start justify-between gap-2.5">
+                          <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 leading-snug line-clamp-2 break-words">
+                            {displayTitle}
+                          </h2>
+                          <FileText className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0 mt-0.5" />
+                        </div>
+
+                        <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                          <span>
+                            {dateLabel.monthDay}
+                            {dateLabel.year ? `, ${dateLabel.year}` : ''}
+                          </span>
+                          {file.images.length > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>
+                                {file.images.length}{' '}
+                                {file.images.length === 1
+                                  ? 'evidence image'
+                                  : 'evidence images'}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </>
       )}
 
-      {/* Selected Date Detail View */}
-      {view.type === 'date-detail' && (
-        <div className="space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
+      {/* ================================================================= */}
+      {/* READ MODE: FILE DETAIL VIEW (NO TOOLBAR VISIBLE)                  */}
+      {/* ================================================================= */}
+      {view.type === 'file-detail' && (
+        <div
+          className={
+            isReadFullscreen
+              ? 'fixed inset-0 z-40 overflow-y-auto bg-[#F8FAFC] dark:bg-[#0B0D12]'
+              : ''
+          }
+        >
+          <div
+            className={
+              isReadFullscreen
+                ? 'max-w-4xl mx-auto px-4 sm:px-8 py-6 sm:py-10 space-y-5'
+                : 'space-y-5'
+            }
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <button
                 type="button"
-                onClick={() => setView({ type: 'dates' })}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131720] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+                onClick={() => {
+                  setConfirmDeleteFileId(null);
+                  setIsReadFullscreen(false);
+                  setView({ type: 'overview' });
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131720] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                <span>My Journey</span>
+                <span>File Vault</span>
               </button>
-              <div>
-                <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-100">
-                  {formatDiaryDateLabel(view.date).full}
-                </h1>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsReadFullscreen((prev) => !prev)}
+                  title={
+                    isReadFullscreen
+                      ? 'Exit full screen (Esc)'
+                      : 'Read in full screen'
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131720] text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                >
+                  {isReadFullscreen ? (
+                    <>
+                      <Minimize2 className="w-3.5 h-3.5" />
+                      <span>Exit Full Screen</span>
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="w-3.5 h-3.5" />
+                      <span>Full Screen</span>
+                    </>
+                  )}
+                </button>
+
+                {renderLockButton()}
+
+                <button
+                  type="button"
+                  onClick={() => openEditorForNew(getTodayLocalDate())}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>New File</span>
+                </button>
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => openEditorForNew(view.date)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors whitespace-nowrap"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add Entry for Date</span>
-            </button>
-          </div>
-
-          {decryptError && (
-            <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-sm text-rose-700 dark:text-rose-300">
-              {decryptError}
-            </div>
-          )}
-
-          {decrypting ? (
-            <div className="p-10 text-center text-sm text-slate-500 dark:text-slate-400">
-              Decrypting entries...
-            </div>
-          ) : decryptedEntries.length === 0 ? (
-            <div className="p-10 rounded-xl border border-dashed border-slate-300 dark:border-slate-800 text-center text-sm text-slate-500 dark:text-slate-400">
-              No entries found for this date.
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {decryptedEntries.map((entry) => (
-                <article
-                  key={entry.id}
-                  className="rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-4"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      {entry.title ? (
-                        <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-                          {entry.title}
-                        </h2>
-                      ) : (
-                        <p className="text-xs font-medium text-slate-400 dark:text-slate-500">
-                          Entry ·{' '}
-                          {new Date(entry.updatedAt).toLocaleTimeString([], {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </p>
-                      )}
+            {!activeFile ? (
+              <div className="p-10 rounded-xl border border-dashed border-slate-300 dark:border-slate-800 text-center text-sm text-slate-500 dark:text-slate-400">
+                {decrypting ? 'Decrypting file...' : 'File not found.'}
+              </div>
+            ) : (
+              <article className="space-y-5">
+                {/* File Header Card */}
+                <div className="rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 break-words">
+                        {activeFile.title.trim() || 'Untitled File'}
+                      </h1>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                        <span>{formatDiaryDateLabel(activeFile.date).full}</span>
+                        {activeFile.images.length > 0 && (
+                          <>
+                            <span aria-hidden="true" className="mx-1.5">
+                              ·
+                            </span>
+                            <span>
+                              {activeFile.images.length}{' '}
+                              {activeFile.images.length === 1
+                                ? 'attachment'
+                                : 'attachments'}
+                            </span>
+                          </>
+                        )}
+                      </p>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-2 shrink-0">
                       <button
                         type="button"
-                        onClick={() => openEditorForExisting(entry)}
-                        aria-label="Edit diary entry"
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                        onClick={() => openEditorForExisting(activeFile)}
+                        aria-label="Edit file"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0D12] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                         <span>Edit</span>
                       </button>
+
                       <button
                         type="button"
-                        onClick={() => setConfirmDeleteEntryId(entry.id)}
-                        aria-label="Delete diary entry"
-                        className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+                        onClick={() =>
+                          setConfirmDeleteFileId(
+                            confirmDeleteFileId === activeFile.id
+                              ? null
+                              : activeFile.id
+                          )
+                        }
+                        aria-label="Delete file"
+                        className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </div>
 
-                  {confirmDeleteEntryId === entry.id && (
+                  {confirmDeleteFileId === activeFile.id && (
                     <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60">
                       <span className="text-xs font-medium text-rose-700 dark:text-rose-300">
-                        Permanently delete this diary entry?
+                        Permanently delete this file and its encrypted attachments?
                       </span>
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => handleDeleteEntry(entry)}
+                          onClick={() => void handleDeleteFile(activeFile)}
                           className="px-3 py-1 rounded-md text-xs font-medium bg-rose-600 text-white hover:bg-rose-700 transition-colors"
                         >
-                          Delete
+                          Delete File
                         </button>
                         <button
                           type="button"
-                          onClick={() => setConfirmDeleteEntryId(null)}
+                          onClick={() => setConfirmDeleteFileId(null)}
                           className="px-3 py-1 rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-white/80 dark:hover:bg-slate-800 transition-colors"
                         >
                           Cancel
@@ -794,29 +1067,52 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
                       </div>
                     </div>
                   )}
+                </div>
 
-                  {entry.content && (
-                    <div className="text-sm leading-relaxed text-slate-800 dark:text-slate-200 whitespace-pre-wrap">
-                      {entry.content}
-                    </div>
-                  )}
+                {/* Clean Paper / Document Box (Read Mode — NO Toolbar Visible) */}
+                {richHtmlToPlainText(activeFile.content).length > 0 && (
+                  <div
+                    className={`rounded-xl bg-white dark:bg-[#161B26] border border-slate-200/90 dark:border-slate-700/80 shadow-sm dark:shadow-none ${
+                      isReadFullscreen
+                        ? 'px-6 py-6 sm:px-11 sm:py-10'
+                        : 'px-6 py-6 sm:px-9 sm:py-8'
+                    }`}
+                  >
+                    <RichTextDocument content={activeFile.content} />
+                  </div>
+                )}
 
-                  {entry.images.length > 0 && (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2">
-                      {entry.images.map((img) => {
-                        const url = decryptedImgUrls[img.id];
-                        return (
+                {/* Attached Evidence Images with Visible Download Buttons */}
+              {activeFile.images.length > 0 && (
+                <div className="rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-3.5">
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Attached Evidence & Images
+                  </h2>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                    {activeFile.images.map((img) => {
+                      const url = decryptedImgUrls[img.id];
+                      return (
+                        <div
+                          key={img.id}
+                          className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B0D12] flex flex-col"
+                        >
                           <button
-                            key={img.id}
                             type="button"
-                            onClick={() => url && setLightboxUrl(url)}
-                            className="aspect-[4/3] rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 flex items-center justify-center"
+                            onClick={() =>
+                              url &&
+                              setLightboxImage({
+                                url,
+                                name: img.name,
+                                mimeType: img.mimeType,
+                              })
+                            }
+                            className="aspect-[4/3] w-full bg-slate-100 dark:bg-slate-900 flex items-center justify-center overflow-hidden"
                           >
                             {url ? (
                               <img
                                 src={url}
                                 alt={img.name}
-                                className="w-full h-full object-cover"
+                                className="w-full h-full object-cover hover:scale-[1.02] transition-transform"
                               />
                             ) : (
                               <span className="text-xs text-slate-400">
@@ -824,21 +1120,43 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
                               </span>
                             )}
                           </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </article>
-              ))}
-            </div>
-          )}
+
+                          <div className="px-3 py-2.5 flex items-center justify-between gap-2 border-t border-slate-200/80 dark:border-slate-800">
+                            <span className="text-xs text-slate-600 dark:text-slate-300 truncate">
+                              {img.name || 'Evidence image'}
+                            </span>
+
+                            <button
+                              type="button"
+                              disabled={!url}
+                              onClick={() =>
+                                url &&
+                                triggerImageDownload(url, img.name, img.mimeType)
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131720] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>Download</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              </article>
+            )}
+          </div>
         </div>
       )}
 
-      {/* Diary Entry Editor */}
+      {/* ================================================================= */}
+      {/* EDIT MODE: WORD-STYLE RICH-TEXT TOOLBAR + DOCUMENT EDITOR         */}
+      {/* ================================================================= */}
       {view.type === 'editor' && (
         <form
-          onSubmit={handleSaveEntry}
+          onSubmit={handleSaveFile}
           className="rounded-xl bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-5"
         >
           <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
@@ -848,56 +1166,74 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
                 onClick={() => {
                   editorNewFiles.forEach((f) => URL.revokeObjectURL(f.previewUrl));
                   setEditorNewFiles([]);
-                  setView({ type: 'dates' });
+                  if (view.fileId) {
+                    setView({ type: 'file-detail', fileId: view.fileId });
+                  } else {
+                    setView({ type: 'overview' });
+                  }
                 }}
-                className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-                aria-label="Back to My Journey"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
               >
-                <ArrowLeft className="w-4 h-4" />
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>{view.fileId ? 'Back to File' : 'File Vault'}</span>
               </button>
               <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-                {view.entryId ? 'Edit Journey Entry' : 'Write Your Journey'}
+                {view.fileId ? 'Edit File' : 'New File'}
               </h2>
             </div>
 
-            <div className="flex items-center gap-2">
-              <label
-                htmlFor="diary-entry-date"
-                className="text-xs font-medium text-slate-500 dark:text-slate-400"
-              >
-                Date
-              </label>
-              <input
-                id="diary-entry-date"
-                type="date"
-                value={editorDate}
-                onChange={(e) => setEditorDate(e.target.value)}
-                required
-                className="px-3 py-1.5 rounded-lg text-sm bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-slate-400 dark:focus:border-slate-600"
-              />
+            <div className="flex flex-wrap items-center gap-2">
+              {renderLockButton()}
+
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor="secret-file-date"
+                  className="text-xs font-medium text-slate-500 dark:text-slate-400"
+                >
+                  Date
+                </label>
+                <input
+                  id="secret-file-date"
+                  type="date"
+                  value={editorDate}
+                  onChange={(e) => setEditorDate(e.target.value)}
+                  required
+                  className="px-3 py-1.5 rounded-lg text-sm bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-slate-400 dark:focus:border-slate-600"
+                />
+              </div>
             </div>
           </div>
 
-          <div>
+          <div className="space-y-1.5">
+            <label
+              htmlFor="secret-file-title"
+              className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+            >
+              File Title
+            </label>
             <input
+              id="secret-file-title"
               type="text"
               value={editorTitle}
               onChange={(e) => setEditorTitle(e.target.value)}
-              placeholder="Title (optional)"
+              autoFocus
+              placeholder="Enter file title (e.g., Vendor Agreement Notes, Incident Evidence #02)..."
               className="w-full px-3.5 py-2.5 rounded-lg text-base font-medium bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-slate-400 dark:focus:border-slate-600"
             />
           </div>
 
-          <div>
-            <textarea
-              value={editorContent}
-              onChange={(e) => setEditorContent(e.target.value)}
-              rows={11}
-              placeholder="Write freely about your day, thoughts, memories, or lessons..."
-              className="w-full px-3.5 py-3 rounded-lg text-sm leading-relaxed bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-slate-400 dark:focus:border-slate-600 resize-y"
+          <div className="space-y-1.5">
+            <span className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+              Document Content
+            </span>
+            <RichTextEditor
+              editorKey={editorSessionKey}
+              initialContent={editorInitialHtml}
+              onChange={setEditorContentHtml}
             />
           </div>
 
+          {/* Encrypted Evidence Attachments (with Download + Remove in Edit Mode) */}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0D12] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors">
@@ -912,42 +1248,75 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
                 />
               </label>
               <span className="text-xs text-slate-400 dark:text-slate-500">
-                Images are encrypted with AES-256-GCM before leaving your browser
+                Images are encrypted with AES-256-GCM before saving
               </span>
             </div>
 
             {(editorExistingImages.length > 0 || editorNewFiles.length > 0) && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {editorExistingImages.map((img) => {
                   const url = decryptedImgUrls[img.id];
                   return (
                     <div
                       key={img.id}
-                      className="relative aspect-[4/3] rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900"
+                      className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B0D12] flex flex-col"
                     >
-                      {url ? (
-                        <img
-                          src={url}
-                          alt={img.name}
-                          className="w-full h-full object-cover"
+                      <div className="relative aspect-[4/3] bg-slate-100 dark:bg-slate-900">
+                        {url ? (
+                          <img
+                            src={url}
+                            alt={img.name}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
+                            Decrypting...
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditorExistingImages((prev) =>
+                              prev.filter((p) => p.id !== img.id)
+                            )
+                          }
+                          aria-label="Remove image"
+                          title="Remove image"
+                          className="absolute top-2 right-2 p-1.5 rounded-full bg-slate-950/75 text-white hover:bg-rose-600 transition-colors"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="px-3 py-2 flex items-center justify-between gap-2 border-t border-slate-200/80 dark:border-slate-800">
+                        <input
+                          type="text"
+                          value={img.name}
+                          onChange={(e) => {
+                            const nextName = e.target.value;
+                            setEditorExistingImages((prev) =>
+                              prev.map((p) =>
+                                p.id === img.id ? { ...p, name: nextName } : p
+                              )
+                            );
+                          }}
+                          placeholder="Image filename..."
+                          aria-label="Evidence image download name"
+                          className="min-w-0 flex-1 px-2 py-1 rounded-md text-xs bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-slate-400"
                         />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
-                          Encrypted
-                        </div>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEditorExistingImages((prev) =>
-                            prev.filter((p) => p.id !== img.id)
-                          )
-                        }
-                        aria-label="Remove image"
-                        className="absolute top-1.5 right-1.5 p-1 rounded-full bg-slate-950/75 text-white hover:bg-rose-600 transition-colors"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
+                        <button
+                          type="button"
+                          disabled={!url}
+                          onClick={() =>
+                            url &&
+                            triggerImageDownload(url, img.name, img.mimeType)
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131720] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Download</span>
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -955,21 +1324,58 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
                 {editorNewFiles.map((item, idx) => (
                   <div
                     key={`${item.file.name}-${idx}`}
-                    className="relative aspect-[4/3] rounded-lg overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900"
+                    className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B0D12] flex flex-col"
                   >
-                    <img
-                      src={item.previewUrl}
-                      alt={item.file.name}
-                      className="w-full h-full object-cover"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveNewEditorFile(idx)}
-                      aria-label="Remove selected image"
-                      className="absolute top-1.5 right-1.5 p-1 rounded-full bg-slate-950/75 text-white hover:bg-rose-600 transition-colors"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="relative aspect-[4/3] bg-slate-100 dark:bg-slate-900">
+                      <img
+                        src={item.previewUrl}
+                        alt={item.customName || item.file.name}
+                        className="w-full h-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveNewEditorFile(idx)}
+                        aria-label="Remove selected image"
+                        title="Remove image"
+                        className="absolute top-2 right-2 p-1.5 rounded-full bg-slate-950/75 text-white hover:bg-rose-600 transition-colors"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="px-3 py-2 flex items-center justify-between gap-2 border-t border-slate-200/80 dark:border-slate-800">
+                      <input
+                        type="text"
+                        value={item.customName}
+                        onChange={(e) => {
+                          const nextName = e.target.value;
+                          setEditorNewFiles((prev) =>
+                            prev.map((entry, i) =>
+                              i === idx
+                                ? { ...entry, customName: nextName }
+                                : entry
+                            )
+                          );
+                        }}
+                        placeholder="Image filename..."
+                        aria-label="New evidence image download name"
+                        className="min-w-0 flex-1 px-2 py-1 rounded-md text-xs bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-slate-400"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          triggerImageDownload(
+                            item.previewUrl,
+                            item.customName || item.file.name,
+                            item.file.type
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131720] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Download</span>
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -988,7 +1394,11 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
               onClick={() => {
                 editorNewFiles.forEach((f) => URL.revokeObjectURL(f.previewUrl));
                 setEditorNewFiles([]);
-                setView({ type: 'dates' });
+                if (view.fileId) {
+                  setView({ type: 'file-detail', fileId: view.fileId });
+                } else {
+                  setView({ type: 'overview' });
+                }
               }}
               className="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
@@ -996,17 +1406,19 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
             </button>
             <button
               type="submit"
-              disabled={savingEntry}
+              disabled={savingFile}
               className="inline-flex items-center gap-2 px-5 py-2 rounded-lg text-sm font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 disabled:opacity-60 transition-colors"
             >
               <Check className="w-4 h-4" />
-              <span>{savingEntry ? 'Encrypting & Saving...' : 'Save Entry'}</span>
+              <span>{savingFile ? 'Encrypting & Saving...' : 'Save File'}</span>
             </button>
           </div>
         </form>
       )}
 
-      {/* Diary Setup / Unlock / Recovery Modal */}
+      {/* ================================================================= */}
+      {/* FILE VAULT SETUP / UNLOCK / RECOVERY MODAL                        */}
+      {/* ================================================================= */}
       {authModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/55 backdrop-blur-xs"
@@ -1026,18 +1438,19 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
                 <div className="flex items-center gap-2.5 text-emerald-700 dark:text-emerald-400">
                   <ShieldCheck className="w-5 h-5" />
                   <h2 className="text-base font-semibold">
-                    Save Your Diary Recovery Key
+                    Save Your File Vault Recovery Key
                   </h2>
                 </div>
 
                 <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                  Your diary uses true client-side AES-256-GCM encryption. If you
-                  ever forget your diary passphrase, this Recovery Key is the{' '}
+                  Your Secret File Vault uses client-side AES-256-GCM
+                  encryption. If you ever forget your vault passphrase, this
+                  Recovery Key is the{' '}
                   <strong className="text-slate-900 dark:text-slate-200">
                     only way
                   </strong>{' '}
-                  to regain access. If both are lost, entries cannot be
-                  decrypted.
+                  to regain access. If both are lost, encrypted files cannot be
+                  recovered.
                 </p>
 
                 <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-slate-800 font-mono text-xs break-all text-slate-900 dark:text-slate-100 select-all">
@@ -1085,7 +1498,7 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
                   onClick={handleConfirmRecoveryBackup}
                   className="w-full py-2.5 rounded-lg text-sm font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 disabled:opacity-40 transition-colors"
                 >
-                  Continue to My Journey
+                  Continue to File Vault
                 </button>
               </div>
             ) : !diaryKeyMeta ? (
@@ -1094,7 +1507,7 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
                   <div className="flex items-center gap-2">
                     <Lock className="w-4 h-4 text-slate-700 dark:text-slate-300" />
                     <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                      Set Up Diary Encryption
+                      Set Up File Vault Encryption
                     </h2>
                   </div>
                   <button
@@ -1110,8 +1523,8 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
                 </div>
 
                 <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                  Create a dedicated passphrase to encrypt your Diary / Journey
-                  entries and diary photos locally in your browser.
+                  Create a dedicated passphrase to encrypt your Secret File
+                  Vault documents and evidence images locally in your browser.
                 </p>
 
                 <div className="space-y-3">
@@ -1120,14 +1533,14 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
                     value={setupPass}
                     onChange={(e) => setSetupPass(e.target.value)}
                     autoFocus
-                    placeholder="Create diary passphrase (6+ characters)"
+                    placeholder="Create file vault passphrase (6+ characters)"
                     className="w-full px-3.5 py-2.5 rounded-lg text-sm bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-slate-400 dark:focus:border-slate-600"
                   />
                   <input
                     type="password"
                     value={setupConfirm}
                     onChange={(e) => setSetupConfirm(e.target.value)}
-                    placeholder="Confirm diary passphrase"
+                    placeholder="Confirm passphrase"
                     className="w-full px-3.5 py-2.5 rounded-lg text-sm bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-slate-400 dark:focus:border-slate-600"
                   />
                 </div>
@@ -1143,7 +1556,7 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
                   disabled={authBusy}
                   className="w-full py-2.5 rounded-lg text-sm font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 disabled:opacity-60 transition-colors"
                 >
-                  {authBusy ? 'Generating Keys...' : 'Enable Diary Encryption'}
+                  {authBusy ? 'Generating Keys...' : 'Enable File Vault Encryption'}
                 </button>
               </form>
             ) : (
@@ -1153,8 +1566,8 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
                     <KeyRound className="w-4 h-4 text-slate-700 dark:text-slate-300" />
                     <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
                       {unlockMode === 'passphrase'
-                        ? 'Unlock Encrypted Diary'
-                        : 'Recover Diary Access'}
+                        ? 'Unlock Secret File Vault'
+                        : 'Recover File Vault Access'}
                     </h2>
                   </div>
                   <button
@@ -1173,15 +1586,15 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
                 {unlockMode === 'passphrase' ? (
                   <>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Enter your diary encryption passphrase to view or write
-                      encrypted entries.
+                      Enter your encryption passphrase to view or add files and
+                      evidence.
                     </p>
                     <input
                       type="password"
                       value={unlockPass}
                       onChange={(e) => setUnlockPass(e.target.value)}
                       autoFocus
-                      placeholder="Diary passphrase"
+                      placeholder="File vault passphrase"
                       className="w-full px-3.5 py-2.5 rounded-lg text-sm bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-slate-400 dark:focus:border-slate-600"
                     />
                   </>
@@ -1189,7 +1602,7 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
                   <>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
                       Paste your backup Recovery Key (MVK-...) and set a new
-                      diary passphrase.
+                      file vault passphrase.
                     </p>
                     <input
                       type="text"
@@ -1203,7 +1616,7 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
                       type="password"
                       value={newPassAfterRecovery}
                       onChange={(e) => setNewPassAfterRecovery(e.target.value)}
-                      placeholder="New diary passphrase (6+ characters)"
+                      placeholder="New passphrase (6+ characters)"
                       className="w-full px-3.5 py-2.5 rounded-lg text-sm bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-slate-400 dark:focus:border-slate-600"
                     />
                   </>
@@ -1223,7 +1636,7 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
                   {authBusy
                     ? 'Unlocking...'
                     : unlockMode === 'passphrase'
-                      ? 'Unlock Diary'
+                      ? 'Unlock File'
                       : 'Recover & Reset Passphrase'}
                 </button>
 
@@ -1249,23 +1662,44 @@ export const DiarySection: React.FC<DiarySectionProps> = ({
         </div>
       )}
 
-      {/* Image Lightbox */}
-      {lightboxUrl && (
+      {/* ================================================================= */}
+      {/* IMAGE LIGHTBOX WITH DOWNLOAD                                      */}
+      {/* ================================================================= */}
+      {lightboxImage && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs"
-          onClick={() => setLightboxUrl(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-xs"
+          onClick={() => setLightboxImage(null)}
         >
-          <button
-            type="button"
-            onClick={() => setLightboxUrl(null)}
-            aria-label="Close image preview"
-            className="fixed top-4 right-4 p-2 rounded-full bg-white/10 text-white hover:bg-white/20"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="fixed top-4 right-4 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                triggerImageDownload(
+                  lightboxImage.url,
+                  lightboxImage.name,
+                  lightboxImage.mimeType
+                );
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-white/15 text-white hover:bg-white/25 text-xs font-medium transition-colors"
+            >
+              <Download className="w-4 h-4" />
+              <span>Download</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setLightboxImage(null)}
+              aria-label="Close image preview"
+              className="p-2 rounded-full bg-white/15 text-white hover:bg-white/25 transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
           <img
-            src={lightboxUrl}
-            alt="Diary attachment"
+            src={lightboxImage.url}
+            alt={lightboxImage.name || 'Evidence attachment'}
             className="max-w-full max-h-[88vh] rounded-lg shadow-2xl object-contain"
             onClick={(e) => e.stopPropagation()}
           />

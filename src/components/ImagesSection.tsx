@@ -1,14 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Upload,
-  Image as ImageIcon,
-  X,
-  Trash2,
   Check,
+  Download,
+  Image as ImageIcon,
+  Pencil,
+  Trash2,
+  Upload,
+  X,
 } from 'lucide-react';
 import type { VaultImageItem } from '../types/vault';
 import {
   deleteStandardImage,
+  downloadImageAsset,
   formatShortTimestamp,
   uploadStandardImage,
 } from '../services/vaultApi';
@@ -31,15 +34,20 @@ export const ImagesSection: React.FC<ImagesSectionProps> = ({
   const [selectedImage, setSelectedImage] = useState<VaultImageItem | null>(
     null
   );
+  const [nameDraft, setNameDraft] = useState('');
   const [descDraft, setDescDraft] = useState('');
-  const [savedDescFlash, setSavedDescFlash] = useState(false);
+  const [savedFlash, setSavedFlash] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const [renamingCardId, setRenamingCardId] = useState<string | null>(null);
+  const [cardNameDraft, setCardNameDraft] = useState('');
 
   useEffect(() => {
     if (!focusedImageId) return;
     const match = images.find((img) => img.id === focusedImageId);
     if (match) {
       setSelectedImage(match);
+      setNameDraft(match.fileName);
       setDescDraft(match.description);
       setConfirmDelete(false);
     }
@@ -47,8 +55,9 @@ export const ImagesSection: React.FC<ImagesSectionProps> = ({
 
   const openImageModal = (item: VaultImageItem) => {
     setSelectedImage(item);
+    setNameDraft(item.fileName);
     setDescDraft(item.description);
-    setSavedDescFlash(false);
+    setSavedFlash(false);
     setConfirmDelete(false);
   };
 
@@ -84,12 +93,14 @@ export const ImagesSection: React.FC<ImagesSectionProps> = ({
     }
   };
 
-  const handleSaveDescription = async () => {
+  const handleSaveDetails = async () => {
     if (!selectedImage) return;
-    const trimmed = descDraft.trim();
+    const nextFileName = nameDraft.trim() || selectedImage.fileName;
+    const trimmedDesc = descDraft.trim();
     const updated: VaultImageItem = {
       ...selectedImage,
-      description: trimmed,
+      fileName: nextFileName,
+      description: trimmedDesc,
       updatedAt: Date.now(),
     };
     const next = images.map((img) =>
@@ -97,8 +108,29 @@ export const ImagesSection: React.FC<ImagesSectionProps> = ({
     );
     await onSaveImages(next);
     setSelectedImage(updated);
-    setSavedDescFlash(true);
-    setTimeout(() => setSavedDescFlash(false), 1800);
+    setNameDraft(updated.fileName);
+    setSavedFlash(true);
+    setTimeout(() => setSavedFlash(false), 1800);
+  };
+
+  const handleSaveCardRename = async (item: VaultImageItem) => {
+    const trimmed = cardNameDraft.trim();
+    if (!trimmed || trimmed === item.fileName) {
+      setRenamingCardId(null);
+      return;
+    }
+    const updated: VaultImageItem = {
+      ...item,
+      fileName: trimmed,
+      updatedAt: Date.now(),
+    };
+    const next = images.map((img) => (img.id === item.id ? updated : img));
+    await onSaveImages(next);
+    if (selectedImage?.id === item.id) {
+      setSelectedImage(updated);
+      setNameDraft(updated.fileName);
+    }
+    setRenamingCardId(null);
   };
 
   const handleDeleteImage = async () => {
@@ -108,6 +140,17 @@ export const ImagesSection: React.FC<ImagesSectionProps> = ({
     await onSaveImages(next);
     setSelectedImage(null);
     setConfirmDelete(false);
+  };
+
+  const handleDownloadImage = async (item: VaultImageItem) => {
+    setUploadError(null);
+    try {
+      await downloadImageAsset(item.mediaUrl, item.fileName, item.mimeType);
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : 'Failed to download image.'
+      );
+    }
   };
 
   return (
@@ -170,30 +213,111 @@ export const ImagesSection: React.FC<ImagesSectionProps> = ({
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-          {images.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => openImageModal(item)}
-              className="group text-left rounded-xl overflow-hidden bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 shadow-2xs hover:shadow-md hover:border-slate-300 dark:hover:border-slate-700 transition-all"
-            >
-              <div className="aspect-[4/3] bg-slate-100 dark:bg-[#0B0D12] overflow-hidden">
-                <img
-                  src={item.mediaUrl}
-                  alt={item.description || item.fileName}
-                  loading="lazy"
-                  className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
-                />
-              </div>
-              {item.description && (
-                <div className="px-3.5 py-2.5 border-t border-slate-100 dark:border-slate-800/80">
-                  <p className="text-xs text-slate-700 dark:text-slate-300 line-clamp-2">
-                    {item.description}
-                  </p>
+          {images.map((item) => {
+            const isRenaming = renamingCardId === item.id;
+            return (
+              <div
+                key={item.id}
+                className="group rounded-xl overflow-hidden bg-white dark:bg-[#131720] border border-slate-200 dark:border-slate-800 shadow-2xs hover:shadow-md hover:border-slate-300 dark:hover:border-slate-700 transition-all flex flex-col"
+              >
+                <button
+                  type="button"
+                  onClick={() => openImageModal(item)}
+                  aria-label={`View ${item.fileName}`}
+                  className="aspect-[4/3] w-full bg-slate-100 dark:bg-[#0B0D12] overflow-hidden block"
+                >
+                  <img
+                    src={item.mediaUrl}
+                    alt={item.description || item.fileName}
+                    loading="lazy"
+                    className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
+                  />
+                </button>
+                <div className="px-3 py-2.5 border-t border-slate-100 dark:border-slate-800/80 space-y-2">
+                  {isRenaming ? (
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={cardNameDraft}
+                        onChange={(e) => setCardNameDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void handleSaveCardRename(item);
+                          } else if (e.key === 'Escape') {
+                            setRenamingCardId(null);
+                          }
+                        }}
+                        autoFocus
+                        aria-label="Image download name"
+                        placeholder="Image name..."
+                        className="flex-1 min-w-0 px-2 py-1 rounded-md text-xs bg-slate-50 dark:bg-[#0B0D12] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-slate-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveCardRename(item)}
+                        aria-label="Save image name"
+                        className="p-1 rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 shrink-0"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRenamingCardId(null)}
+                        aria-label="Cancel rename"
+                        className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p
+                          className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate"
+                          title={item.fileName}
+                        >
+                          {item.fileName}
+                        </p>
+                        {item.description && (
+                          <p
+                            className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5"
+                            title={item.description}
+                          >
+                            {item.description}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRenamingCardId(item.id);
+                            setCardNameDraft(item.fileName);
+                          }}
+                          title="Rename image"
+                          aria-label={`Rename ${item.fileName}`}
+                          className="p-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0D12] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDownloadImage(item)}
+                          aria-label={`Download ${item.fileName}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0D12] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Download</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              )}
-            </button>
-          ))}
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -236,30 +360,54 @@ export const ImagesSection: React.FC<ImagesSectionProps> = ({
                   </button>
                 </div>
 
-                <div className="space-y-2">
-                  <label
-                    htmlFor="image-desc-editor"
-                    className="block text-xs font-medium text-slate-600 dark:text-slate-300"
-                  >
-                    Description (optional)
-                  </label>
-                  <textarea
-                    id="image-desc-editor"
-                    value={descDraft}
-                    onChange={(e) => setDescDraft(e.target.value)}
-                    rows={4}
-                    placeholder="Add a caption, memory, or note..."
-                    className="w-full px-3 py-2 rounded-lg text-sm bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-slate-400 dark:focus:border-slate-600 resize-y"
-                  />
+                <div className="space-y-3">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="image-name-editor"
+                      className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+                    >
+                      Image Name (used for download)
+                    </label>
+                    <input
+                      id="image-name-editor"
+                      type="text"
+                      value={nameDraft}
+                      onChange={(e) => setNameDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void handleSaveDetails();
+                        }
+                      }}
+                      placeholder="Enter download filename..."
+                      className="w-full px-3 py-2 rounded-lg text-sm bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-slate-400 dark:focus:border-slate-600"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="image-desc-editor"
+                      className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+                    >
+                      Description (optional)
+                    </label>
+                    <textarea
+                      id="image-desc-editor"
+                      value={descDraft}
+                      onChange={(e) => setDescDraft(e.target.value)}
+                      rows={4}
+                      placeholder="Add a caption, memory, or note..."
+                      className="w-full px-3 py-2 rounded-lg text-sm bg-slate-50 dark:bg-[#0B0D12] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-slate-400 dark:focus:border-slate-600 resize-y"
+                    />
+                  </div>
+
                   <button
                     type="button"
-                    onClick={handleSaveDescription}
+                    onClick={() => void handleSaveDetails()}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors"
                   >
                     <Check className="w-3.5 h-3.5" />
-                    <span>
-                      {savedDescFlash ? 'Saved' : 'Save Description'}
-                    </span>
+                    <span>{savedFlash ? 'Saved' : 'Save Changes'}</span>
                   </button>
                 </div>
               </div>
@@ -288,14 +436,25 @@ export const ImagesSection: React.FC<ImagesSectionProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDelete(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Delete Image</span>
-                  </button>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadImage(selectedImage)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0D12] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors whitespace-nowrap"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete Image</span>
+                    </button>
+                  </div>
                 )}
               </div>
             </div>

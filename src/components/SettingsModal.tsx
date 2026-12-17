@@ -93,11 +93,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setDiaryPassErr(null);
 
     if (!vaultData.diaryKeyMeta) {
-      setDiaryPassErr('Set up Diary Encryption inside Diary / Journey first.');
+      setDiaryPassErr(
+        'Set up encryption inside Secret File Vault first.'
+      );
       return;
     }
     if (newDiaryPass.length < 6) {
-      setDiaryPassErr('New diary passphrase must be at least 6 characters.');
+      setDiaryPassErr('New file vault passphrase must be at least 6 characters.');
       return;
     }
 
@@ -112,10 +114,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       onUpdateDiaryKeyMeta(updatedMeta, dek);
       setCurrentDiaryPass('');
       setNewDiaryPass('');
-      setDiaryPassMsg('Diary passphrase updated.');
+      setDiaryPassMsg('File Vault passphrase updated.');
     } catch (err) {
       setDiaryPassErr(
-        err instanceof Error ? err.message : 'Could not update diary passphrase.'
+        err instanceof Error
+          ? err.message
+          : 'Could not update File Vault passphrase.'
       );
     } finally {
       setSavingDiaryPass(false);
@@ -180,11 +184,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </section>
 
-          {/* Diary Encryption */}
+          {/* Secret File Vault Encryption */}
           <section className="space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Diary Encryption (AES-256-GCM)
+                File Vault Encryption (AES-256-GCM)
               </h3>
               {vaultData.diaryKeyMeta && (
                 <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
@@ -197,10 +201,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="flex items-start gap-2.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
                 <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-slate-500 dark:text-slate-400" />
                 <p>
-                  Diary entries and attached diary images are encrypted in your
-                  browser with AES-256-GCM before saving. Keys are never stored
-                  in plaintext. If you forget your diary passphrase and lose
-                  your Recovery Key, encrypted entries cannot be recovered.
+                  Secret File Vault documents and attached evidence images are
+                  encrypted in your browser with AES-256-GCM before saving. Keys
+                  are never stored in plaintext. If you forget your passphrase
+                  and lose your Recovery Key, encrypted files cannot be
+                  recovered.
                 </p>
               </div>
 
@@ -211,7 +216,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131720] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
                 >
                   <Lock className="w-3.5 h-3.5" />
-                  <span>Lock Diary Now</span>
+                  <span>Lock File Now</span>
                 </button>
               )}
 
@@ -222,7 +227,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 >
                   <p className="text-xs font-medium text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
                     <KeyRound className="w-3.5 h-3.5" />
-                    <span>Change Diary Passphrase</span>
+                    <span>Change File Vault Passphrase</span>
                   </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <input
@@ -256,7 +261,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     disabled={savingDiaryPass}
                     className="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-200 disabled:opacity-60 transition-colors"
                   >
-                    {savingDiaryPass ? 'Updating...' : 'Update Diary Passphrase'}
+                    {savingDiaryPass
+                      ? 'Updating...'
+                      : 'Update File Vault Passphrase'}
                   </button>
                 </form>
               )}
